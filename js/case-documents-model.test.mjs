@@ -12,6 +12,7 @@ import {
   getProgressGroups,
   getRenderableParties,
   mergeSpans,
+  normalizeCaseDocumentState,
   reconcilePartyShareVisibility,
   renderCaseCard,
   shouldShowCommonPartRelation,
@@ -293,6 +294,47 @@ test("現有土地建物欄位解析不退化，空白房屋現值與稅籍編�
   assert.equal(state.buildings[0].taxNumber, "");
   assert.equal(state.commonParts.length, 2);
   assert.equal(shouldShowCommonPartRelation(state.commonParts), false);
+});
+
+test("土地資料卡顯示直接匯入的登記總面積，保留持分面積且缺漏時不替代或反推", () => {
+  const state = createCaseDocumentState();
+  addLandFromParsed(state, parseWangLandExport([
+    "LOC_NM=測試區青田一01234000", "TRAN_AREA=9.66", "LUMP_LND_AREA=935.27",
+    "TRAN_RATE_NMRT=3615", "TRAN_RATE_DNT=350000", "PRES=0",
+  ].join("\n")));
+  assert.equal(state.lands[0].area, "9.66");
+  assert.equal(state.lands[0].registeredArea, "935.27");
+  const html = renderCaseCard(state);
+  assert.match(html, /<th>面積<\/th>/);
+  assert.match(html, /<td class="card-number">935\.27<\/td>/);
+  assert.doesNotMatch(html, /<td class="card-number">9\.66<\/td>/);
+
+  const missing = createCaseDocumentState();
+  addLandFromParsed(missing, parseWangLandExport([
+    "LOC_NM=測試區青田一01234000", "TRAN_AREA=9.66",
+    "TRAN_RATE_NMRT=3615", "TRAN_RATE_DNT=350000", "PRES=0",
+  ].join("\n")));
+  assert.equal(missing.lands[0].area, "9.66");
+  assert.equal(missing.lands[0].registeredArea, "");
+  assert.match(renderCaseCard(missing), /<td class="card-number"><\/td>/);
+});
+
+test("舊案件只從唯一且標的相符的原始土地檔恢復登記總面積", () => {
+  const parsed = parseWangLandExport("LOC_NM=大同區玉泉一07900000\nTRAN_AREA=10\nLUMP_LND_AREA=1000\nPRES=0");
+  const legacy = {
+    lands: [{ id: "land-1", sourceFileId: "source-1", locationRaw: "大同區玉泉一07900000", landNumber: "790", area: "10" }],
+    importedFiles: [{ id: "source-1", type: "land", parsed }],
+  };
+  const restored = normalizeCaseDocumentState(legacy);
+  assert.equal(restored.lands[0].registeredArea, "1000");
+  assert.equal(restored.lands[0].area, "10");
+
+  const mismatched = normalizeCaseDocumentState({
+    ...legacy,
+    lands: [{ ...legacy.lands[0], landNumber: "999" }],
+  });
+  assert.equal(mismatched.lands[0].registeredArea, "");
+  assert.equal(mismatched.lands[0].area, "10");
 });
 
 test("沒有標的時不輸出空白土地建物區塊，單一類型只輸出實際標的", () => {

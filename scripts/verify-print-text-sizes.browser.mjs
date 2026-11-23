@@ -195,21 +195,33 @@ const zoning = queryReport({
 const caseCard = {
   slug: "case-card", path: "case-documents.html", key: "landTool.caseCardPrintTextSize",
   selector: (size) => `input[name="caseCardPrintTextSize"][value="${size}"]`,
-  expected: { small: "8.93333px", medium: "9.73333px", large: "10.8px" },
+  expected: { small: "10.6667px", medium: "12px", large: "13.3333px" },
   async prepare(page, size) {
     return page.evaluate(async (textSize) => {
       const { createCaseDocumentState, renderCaseCard } = await import("/js/case-documents-model.js");
       const { preparePrintableCaseCard, findOversizedCaseCardRows } = await import("/js/case-documents-print.js");
       const state = createCaseDocumentState();
       Object.assign(state.caseInfo, { district: "大安區", caseNumber: "驗證字第 20261112 號", registrationReason: "買賣", reasonDate: "115.11.12", caseType: "sale" });
-      state.parties = Array.from({ length: 12 }, (_, index) => ({ id: `party-${index}`, title: index < 6 ? "權利人" : "義務人", name: `當事人姓名${index + 1}`, birthDate: "075.03.12", idNumber: `A1234567${String(index).padStart(2, "0")}`, address: `臺北市大安區長文字測試路${index + 1}段${index + 1}巷${index + 1}弄${index + 1}號${index + 1}樓之${index + 1}（通訊地址完整顯示與自動換行驗證）`, share: `土地 1/${index + 2}、建物 1/${index + 3}`, phoneNote: `02-1234567${index}\n備註第${index + 1}筆`, interests: [] }));
-      state.lands = Array.from({ length: 24 }, (_, index) => ({ id: `land-${index}`, section: "學府", subsection: "三", landNumber: `${436 + index}-0000`, area: `${30 + index}.25`, announcedCurrentValue: `${448000 + index * 100}`, shareNumerator: 1, shareDenominator: 24, totalCurrentValue: `${5600000 + index * 1000}`, previousTransferText: `民國 81 年 9 月\n每平方公尺 120,000 元` }));
+      state.partySettings.showShare = true;
+      state.parties = Array.from({ length: 14 }, (_, index) => ({ id: `party-${index}`, title: index < 7 ? "權利人" : "義務人", name: `當事人姓名${index + 1}`, birthDate: "075.03.12", idNumber: `A1234567${String(index).padStart(2, "0")}`, address: `臺北市大安區敦化南路二段${100 + index}巷${20 + index}弄${8 + index}號${12 + index}樓之${index + 1}暨新北市板橋區文化路一段長地址測試大樓第${index + 1}室`, share: `土地 1/${index + 2}、建物 1/${index + 3}`, phoneNote: `02-1234567${index}\n聯絡備註第${index + 1}筆`, interests: [] }));
+      state.lands = Array.from({ length: 28 }, (_, index) => ({ id: `land-${index}`, section: index < 14 ? "學府" : "信義", subsection: index < 14 ? "三" : "五", landNumber: `${436 + index}-0000`, area: `${30 + index}.25`, registeredArea: `${930 + index}.25`, announcedCurrentValue: `${448000 + index * 100}`, shareNumerator: 1, shareDenominator: 24, totalCurrentValue: `${5600000 + index * 1000}`, previousTransferText: `民國 81 年 9 月\n每平方公尺 120,000 元\n持分移轉完整記錄第 ${index + 1} 筆` }));
       state.buildingMeta = { ...state.buildingMeta, material: "鋼筋混凝土造", totalFloors: "十五層" };
-      state.buildings = Array.from({ length: 12 }, (_, index) => ({ id: `building-${index}`, buildingNumber: `${1200 + index}-000`, address: `臺北市大安區長文字測試路${index + 1}號${index + 1}樓之${index + 1}，完整門牌不得裁切`, floor: `${index + 2}層`, area: `${80 + index}.5`, shareNumerator: 1, shareDenominator: 12, accessoryText: "陽台、雨遮及其他附屬建物完整說明", currentValue: `${1800000 + index * 1000}`, taxNumber: `DA-${String(index + 1).padStart(6, "0")}` }));
+      state.buildings = Array.from({ length: 14 }, (_, index) => ({ id: `building-${index}`, buildingNumber: `${1200 + index}-000`, address: `臺北市大安區長文字測試路${index + 1}號${index + 1}樓之${index + 1}，完整門牌不得裁切`, floor: `${index + 2}層`, area: `${80 + index}.5`, shareNumerator: 1, shareDenominator: 12, accessoryText: "陽台、雨遮及其他附屬建物完整說明", currentValue: `${1800000 + index * 1000}`, taxNumber: `DA-${String(index + 1).padStart(6, "0")}` }));
+      state.commonParts = Array.from({ length: 10 }, (_, index) => ({ id: `common-${index}`, buildingNumber: `${9000 + index}-000`, area: `${120 + index}.35`, shareNumerator: index + 1, shareDenominator: 10000, relatedMainBuildingNumber: index < 5 ? "1200-000" : "1201-000", relatedMainBuildingNumberRaw: index < 5 ? "1200-000" : "1201-000", relationStatus: "confirmed" }));
       const root = document.querySelector("#caseCardPrintRoot");
       root.style.display = "block";
       const article = preparePrintableCaseCard(root, renderCaseCard(state), textSize);
       if (findOversizedCaseCardRows(article, 1).length < 1) throw new Error("oversized case-card row warning probe failed");
+      const expectedRows = state.parties.length + state.lands.length + state.buildings.length + state.commonParts.length;
+      const actualRows = article.querySelectorAll(".case-card-table tbody tr").length;
+      if (actualRows !== expectedRows) throw new Error(`case-card row mismatch: expected ${expectedRows}, got ${actualRows}`);
+      for (const marker of ["當事人姓名14", "463-0000", "1213-000", "9009-000"]) {
+        if (!article.textContent.includes(marker)) throw new Error(`missing case-card marker: ${marker}`);
+      }
+      const firstPrintedArea = article.querySelector(".land-card-table tbody tr td:nth-child(4)")?.textContent.trim();
+      if (firstPrintedArea !== "930.25") {
+        throw new Error("case-card must print registered area without substituting transaction area");
+      }
       return { rootSelector: "#caseCardPrintRoot", fontSelector: "#caseCardPrintRoot .land-card-table" };
     }, size);
   },

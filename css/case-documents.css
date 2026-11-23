@@ -58,9 +58,9 @@
 .case-card-viewport { margin-inline: auto; }
 .case-card-print-root { display: none; }
 
-.case-card-font-small { --case-card-base-size: 7.5pt; --case-card-title-size: 16pt; --case-card-meta-size: 7.5pt; --case-card-section-size: 8.5pt; --case-card-subtitle-size: 7.5pt; --case-card-table-size: 6.7pt; --case-card-dense-table-size: 6.5pt; }
-.case-card-font-medium { --case-card-base-size: 8pt; --case-card-title-size: 17pt; --case-card-meta-size: 8pt; --case-card-section-size: 9pt; --case-card-subtitle-size: 8pt; --case-card-table-size: 7.3pt; --case-card-dense-table-size: 7pt; }
-.case-card-font-large { --case-card-base-size: 9pt; --case-card-title-size: 19pt; --case-card-meta-size: 9pt; --case-card-section-size: 10pt; --case-card-subtitle-size: 9pt; --case-card-table-size: 8.1pt; --case-card-dense-table-size: 7.8pt; }
+.case-card-font-small { --case-card-base-size: 8.5pt; --case-card-title-size: 17pt; --case-card-meta-size: 8.5pt; --case-card-section-size: 10pt; --case-card-subtitle-size: 10pt; --case-card-table-size: 8pt; --case-card-dense-table-size: 7.5pt; }
+.case-card-font-medium { --case-card-base-size: 9.5pt; --case-card-title-size: 19pt; --case-card-meta-size: 9.5pt; --case-card-section-size: 11pt; --case-card-subtitle-size: 11pt; --case-card-table-size: 9pt; --case-card-dense-table-size: 8.5pt; }
+.case-card-font-large { --case-card-base-size: 11pt; --case-card-title-size: 21pt; --case-card-meta-size: 11pt; --case-card-section-size: 12pt; --case-card-subtitle-size: 12pt; --case-card-table-size: 10pt; --case-card-dense-table-size: 9.5pt; }
 
 .case-card-sheet {
   width: 210mm;
@@ -169,15 +169,18 @@
   .case-card-print-sheet .case-card-table { width: 100%; break-inside: auto; page-break-inside: auto; }
   .case-card-print-sheet .case-card-table thead { display: table-header-group; }
   .case-card-print-sheet .case-card-table tbody { display: table-row-group; }
-  .case-card-print-sheet .case-card-table tr,
+  .case-card-print-sheet .case-card-table tr { break-inside: avoid; page-break-inside: avoid; }
   .case-card-print-sheet .case-card-table th,
-  .case-card-print-sheet .case-card-table td { break-inside: avoid; page-break-inside: avoid; }
+  .case-card-print-sheet .case-card-table td { break-inside: auto; page-break-inside: auto; }
   .case-card-print-sheet .case-card-section > h3,
   .case-card-print-sheet .common-part-block > h4,
   .case-card-print-sheet .building-heading-group { break-after: avoid; page-break-after: avoid; }
   .case-card-print-sheet .building-heading-group { break-inside: avoid; page-break-inside: avoid; }
   .case-card-print-sheet .building-card-table { break-before: avoid; page-break-before: avoid; }
   .case-card-print-sheet .common-part-block { break-before: auto; page-break-before: auto; }
+  .case-card-print-sheet .case-card-segmented-section { break-before: page; page-break-before: always; }
+  .case-card-print-sheet .case-card-print-table-chunk { break-inside: avoid; page-break-inside: avoid; }
+  .case-card-print-sheet .case-card-print-table-chunk.is-continuation { break-before: page; page-break-before: always; }
 }
 
 @media (max-width: 760px) {

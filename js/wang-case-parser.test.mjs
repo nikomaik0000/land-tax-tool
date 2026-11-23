@@ -76,6 +76,7 @@ test("土地原始總現值及前次移轉逐筆保存，不執行覆寫計算",
   const result = parseWangLandExport([
     "TRAN_REAS=21",
     "TRAN_AREA=9.66",
+    "LUMP_LND_AREA=935.27",
     "ANNO_PR_VAL_PRC=625891",
     "TRAN_RATE_NMRT=3615",
     "TRAN_RATE_DNT=350000",
@@ -85,6 +86,8 @@ test("土地原始總現值及前次移轉逐筆保存，不執行覆寫計算",
   ].join("\n"));
 
   assert.equal(result.parcel.sourceTotalCurrentValue, 6044363);
+  assert.equal(result.parcel.area, 9.66);
+  assert.equal(result.parcel.registeredArea, 935.27);
   assert.equal(result.parcel.previousTransfers.length, 1);
   assert.equal(result.parcel.previousTransfers[0].landNumberRaw, "01234000");
   assert.equal(result.parcel.previousTransfers[0].announcedCurrentValue, 490874);

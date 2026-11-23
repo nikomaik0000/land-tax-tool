@@ -10,7 +10,7 @@ import {
   restoreAuthorizationAgentSnapshots,
   saveAgents,
 } from "../js/case-document-authorizations.js";
-import { addBlankBuilding, addBlankParty, createCaseDocumentState } from "../js/case-documents-model.js";
+import { addBlankBuilding, addBlankLand, addBlankParty, createCaseDocumentState } from "../js/case-documents-model.js";
 import {
   buildRealPriceGovernmentJson,
   createRealPriceFilingDraft,
@@ -53,6 +53,9 @@ test("整合案件檔往返保存三個子分頁與政府申報狀態", () => {
   caseState.caseInfo.caseNumber = "SYNTHETIC-001";
   addBlankParty(caseState, { title: "權利人", name: "合成買方" });
   addBlankBuilding(caseState).buildingNumber = "00001-000";
+  const land = addBlankLand(caseState);
+  land.area = "9.66";
+  land.registeredArea = "935.27";
   const documents = createAuthorizationDocumentState();
   documents.houseTax.principalPartyId = "party-1";
   documents.realPrice.propertyDescription = "合成標的";
@@ -65,6 +68,8 @@ test("整合案件檔往返保存三個子分頁與政府申報狀態", () => {
   const restored = normalizeCaseDocumentsData(buildCaseDocumentsData(caseState, documents, filing));
   assert.equal(restored.caseState.caseInfo.caseNumber, "SYNTHETIC-001");
   assert.equal(restored.caseState.parties.length, 1);
+  assert.equal(restored.caseState.lands[0].area, "9.66");
+  assert.equal(restored.caseState.lands[0].registeredArea, "935.27");
   assert.equal(restored.authorizationDocuments.realPrice.propertyDescription, "合成標的");
   assert.equal(restored.realPriceFiling.transaction.totalPrice, "12345678");
   assert.equal(restored.realPriceFiling.agent.email, "case@example.test");

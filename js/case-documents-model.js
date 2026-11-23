@@ -97,6 +97,7 @@ export function createCaseDocumentState() {
 export function normalizeCaseDocumentState(value = {}) {
   const defaults = createCaseDocumentState();
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  const importedFiles = Array.isArray(source.importedFiles) ? structuredClone(source.importedFiles) : [];
   const collections = [source.parties, source.lands, source.buildings, source.commonParts, source.importedFiles].filter(Array.isArray);
   const inferredSequence = collections.flat().reduce((maximum, item) => {
     const suffix = Number(String(item?.id || "").match(/-(\d+)$/)?.[1]);
@@ -111,12 +112,12 @@ export function normalizeCaseDocumentState(value = {}) {
     parties: Array.isArray(source.parties) ? structuredClone(source.parties) : [],
     progressValues: { ...defaults.progressValues, ...(source.progressValues || {}) },
     progressLabels: { ...defaults.progressLabels, ...(source.progressLabels || {}) },
-    lands: Array.isArray(source.lands) ? structuredClone(source.lands) : [],
+    lands: Array.isArray(source.lands) ? source.lands.map((item) => normalizeLandRegisteredArea(item, importedFiles)) : [],
     buildings: Array.isArray(source.buildings) ? structuredClone(source.buildings) : [],
     commonParts: Array.isArray(source.commonParts) ? structuredClone(source.commonParts) : [],
     buildingMeta: { ...defaults.buildingMeta, ...(source.buildingMeta || {}) },
     notices: Array.isArray(source.notices) ? [...source.notices] : [],
-    importedFiles: Array.isArray(source.importedFiles) ? structuredClone(source.importedFiles) : [],
+    importedFiles,
   };
 }
 
@@ -165,6 +166,7 @@ export function addLandFromParsed(state, parsed, { sourceFileId = "" } = {}) {
     locationRaw: nullableInput(parsed.parcel.locationRaw),
     landNumber: location.landNumber || formatLandNumber(parsed.parcel.registrationMarkRaw?.slice(-8) || ""),
     area: nullableInput(parsed.parcel.area),
+    registeredArea: nullableInput(parsed.parcel.registeredArea),
     announcedCurrentValue: nullableInput(parsed.parcel.announcedCurrentValue),
     shareNumerator: nullableInput(parsed.parcel.transactionShare.numerator),
     shareDenominator: nullableInput(parsed.parcel.transactionShare.denominator),
@@ -263,7 +265,7 @@ export function addBuildingFromParsed(state, parsed, { sourceFileId = "" } = {})
 export function addBlankLand(state) {
   const land = {
     id: nextId(state, "land"), district: "", section: "", subsection: "", locationLabel: "",
-    locationNeedsConfirmation: false, landNumber: "", area: "", announcedCurrentValue: "",
+    locationNeedsConfirmation: false, landNumber: "", area: "", registeredArea: "", announcedCurrentValue: "",
     shareNumerator: "", shareDenominator: "", totalCurrentValue: "", previousTransfers: [], previousTransferText: "",
     sourceTotalPreserved: true,
   };
@@ -544,7 +546,7 @@ export function renderCaseCard(state) {
           ${sectionSpans[index] ? `<td rowspan="${sectionSpans[index]}">${cardText(land.section)}</td>` : ""}
           ${subsectionSpans[index] ? `<td rowspan="${subsectionSpans[index]}">${cardText(land.subsection)}</td>` : ""}
           <td>${cardText(land.landNumber)}</td>
-          <td class="card-number">${cardNumber(land.area)}</td>
+          <td class="card-number">${cardNumber(land.registeredArea)}</td>
           <td class="card-number">${cardNumber(land.announcedCurrentValue)}</td>
           <td class="card-nowrap">${cardShare(land.shareNumerator, land.shareDenominator)}</td>
           <td class="card-number">${cardNumber(land.totalCurrentValue)}</td>
@@ -851,6 +853,32 @@ function addNotice(state, message) {
 function nextId(state, prefix) {
   state.sequence += 1;
   return `${prefix}-${state.sequence}`;
+}
+
+function normalizeLandRegisteredArea(value, importedFiles) {
+  const land = structuredClone(value || {});
+  if (Object.hasOwn(land, "registeredArea")) return land;
+  const sources = importedFiles.filter((file) => file?.id === land.sourceFileId && file?.type === "land");
+  if (sources.length !== 1 || !matchesLandSource(land, sources[0])) {
+    land.registeredArea = "";
+    return land;
+  }
+  land.registeredArea = nullableInput(sources[0].parsed?.parcel?.registeredArea);
+  return land;
+}
+
+function matchesLandSource(land, source) {
+  const parcel = source?.parsed?.parcel;
+  if (!parcel) return false;
+  const checks = [];
+  const sourceLocation = nullableInput(parcel.locationRaw);
+  const landLocation = nullableInput(land.locationRaw);
+  if (sourceLocation && landLocation) checks.push(sourceLocation === landLocation);
+  const sourceNumber = parseLandLocation(sourceLocation).landNumber
+    || formatLandNumber(nullableInput(parcel.registrationMarkRaw).slice(-8));
+  const landNumber = formatLandNumber(land.landNumber);
+  if (sourceNumber && landNumber) checks.push(sourceNumber === landNumber);
+  return checks.length > 0 && checks.every(Boolean);
 }
 
 function nullableInput(value) {

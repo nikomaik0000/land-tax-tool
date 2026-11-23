@@ -439,12 +439,18 @@ function renderLandEditor() {
   elements.landRows.innerHTML = state.lands.map((item) => `<tr>
     <td>${editorInput(item, "section", item.locationNeedsConfirmation ? "待確認" : "")}</td>
     <td>${editorInput(item, "subsection", item.locationNeedsConfirmation ? "待確認" : "")}</td>
-    <td>${editorInput(item, "landNumber")}</td><td>${editorInput(item, "area", "", "decimal")}</td>
+    <td>${editorInput(item, "landNumber")}</td><td>${editorInput(item, "registeredArea", "", "decimal")}${landRegisteredAreaWarning(item)}</td>
     <td>${editorInput(item, "announcedCurrentValue", "", "numeric")}</td>
     <td>${shareEditor(item)}</td><td>${editorInput(item, "totalCurrentValue", "待確認", "numeric")}</td>
     <td>${editorInput(item, "previousTransferText", "待確認")}</td>
     <td><button class="text-button" type="button" data-remove-id="${item.id}">刪除</button></td>
   </tr>`).join("");
+}
+
+function landRegisteredAreaWarning(item) {
+  return String(item.registeredArea ?? "").trim()
+    ? ""
+    : '<small class="record-warning">土地登記總面積缺漏，請手動確認</small>';
 }
 
 function renderBuildingEditor() {

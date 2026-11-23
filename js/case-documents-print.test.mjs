@@ -20,17 +20,43 @@ test("案件資料卡預覽與列印副本共用列印文字大小且會攔截�
   assert.match(app, /caseCardPrintTextSize/);
   assert.match(printHelper, /applyPrintTextSizeClass\(root\.firstElementChild, textSize, "case-card-font"\)/);
   assert.match(printHelper, /findOversizedCaseCardRows/);
+  assert.match(printHelper, /segmentPrintLandTable\(root\)/);
   assert.match(app, /系統不會裁切或省略資料/);
-  assert.match(css, /\.case-card-font-small \{ --case-card-base-size: 7\.5pt;/);
-  assert.match(css, /\.case-card-font-medium \{ --case-card-base-size: 8pt;/);
-  assert.match(css, /\.case-card-font-large \{ --case-card-base-size: 9pt;/);
+  assert.match(css, /\.case-card-font-small \{ --case-card-base-size: 8\.5pt; --case-card-title-size: 17pt; --case-card-meta-size: 8\.5pt; --case-card-section-size: 10pt; --case-card-subtitle-size: 10pt; --case-card-table-size: 8pt; --case-card-dense-table-size: 7\.5pt; \}/);
+  assert.match(css, /\.case-card-font-medium \{ --case-card-base-size: 9\.5pt; --case-card-title-size: 19pt; --case-card-meta-size: 9\.5pt; --case-card-section-size: 11pt; --case-card-subtitle-size: 11pt; --case-card-table-size: 9pt; --case-card-dense-table-size: 8\.5pt; \}/);
+  assert.match(css, /\.case-card-font-large \{ --case-card-base-size: 11pt; --case-card-title-size: 21pt; --case-card-meta-size: 11pt; --case-card-section-size: 12pt; --case-card-subtitle-size: 12pt; --case-card-table-size: 10pt; --case-card-dense-table-size: 9\.5pt; \}/);
+});
+
+test("土地編輯與列印使用登記總面積，缺漏時保留人工確認提醒", () => {
+  assert.match(html, /<th>土地登記總面積<\/th>/);
+  assert.match(app, /editorInput\(item, "registeredArea", "", "decimal"\)/);
+  assert.match(app, /土地登記總面積缺漏，請手動確認/);
+  assert.match(model, /cardNumber\(land\.registeredArea\)/);
+  assert.doesNotMatch(model, /cardNumber\(land\.area\)/);
 });
 
 test("列印固定 A4 直式並允許表格自動分頁與重複表頭", () => {
   assert.match(css, /@page \{ size: A4 portrait; margin: 12mm 10mm 14mm; \}/);
   assert.match(css, /\.case-card-table thead \{ display: table-header-group; \}/);
   assert.match(css, /\.case-card-table \{ width: 100%; break-inside: auto;/);
-  assert.match(css, /\.case-card-table tr,[\s\S]*break-inside: avoid;/);
+  assert.match(css, /\.case-card-table tr \{ break-inside: avoid; page-break-inside: avoid; \}/);
+});
+
+test("列印只在資料列禁止分頁，避免 Chrome 儲存格雙層分頁限制造成裁切", () => {
+  const printBlock = css.slice(css.indexOf("@media print"));
+  assert.match(printBlock, /\.case-card-print-sheet \.case-card-table tr \{ break-inside: avoid; page-break-inside: avoid; \}/);
+  assert.match(printBlock, /\.case-card-print-sheet \.case-card-table th,\s*\.case-card-print-sheet \.case-card-table td \{ break-inside: auto; page-break-inside: auto; \}/);
+  assert.doesNotMatch(printBlock, /\.case-card-print-sheet \.case-card-table (?:th|td)[^{]*\{[^}]*break-inside:\s*avoid/);
+  assert.doesNotMatch(printBlock, /\.case-card-table tr,\s*[\s\S]*?\.case-card-table (?:th|td)[\s\S]*?break-inside:\s*avoid/);
+});
+
+test("長土地表格依實際列高分段並讓每段重複表頭", () => {
+  assert.match(printHelper, /maximumTableHeight = 250 \* 96 \/ 25\.4/);
+  assert.match(printHelper, /table\.tHead\.cloneNode\(true\)/);
+  assert.match(printHelper, /case-card-print-table-chunk/);
+  assert.match(printHelper, /case-card-segmented-section/);
+  assert.match(css, /\.case-card-print-sheet \.case-card-segmented-section \{ break-before: page; page-break-before: always; \}/);
+  assert.match(css, /\.case-card-print-sheet \.case-card-print-table-chunk\.is-continuation \{ break-before: page; page-break-before: always; \}/);
 });
 
 test("列印副本只展開可跨頁表格的 rowspan，共有部分保留合併格", () => {
