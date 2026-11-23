@@ -50,12 +50,18 @@ test("列印只在資料列禁止分頁，避免 Chrome 儲存格雙層分頁限
   assert.doesNotMatch(printBlock, /\.case-card-table tr,\s*[\s\S]*?\.case-card-table (?:th|td)[\s\S]*?break-inside:\s*avoid/);
 });
 
-test("長土地表格依實際列高分段並讓每段重複表頭", () => {
+test("土地第一段依前置分頁游標與實際剩餘高度決定換頁，後續段重複表頭", () => {
   assert.match(printHelper, /maximumTableHeight = 250 \* 96 \/ 25\.4/);
+  assert.match(printHelper, /pageHeight = 271 \* 96 \/ 25\.4/);
+  assert.match(printHelper, /safetyDistance = 4/);
+  assert.match(printHelper, /measureFlowBefore\(article, section, pageHeight, safetyDistance\)/);
+  assert.match(printHelper, /placeMeasuredTableSection/);
+  assert.match(printHelper, /availableOnCurrentPage < minimumTableHeight/);
   assert.match(printHelper, /table\.tHead\.cloneNode\(true\)/);
   assert.match(printHelper, /case-card-print-table-chunk/);
-  assert.match(printHelper, /case-card-segmented-section/);
-  assert.match(css, /\.case-card-print-sheet \.case-card-segmented-section \{ break-before: page; page-break-before: always; \}/);
+  assert.match(printHelper, /case-card-land-starts-new-page/);
+  assert.doesNotMatch(css, /\.case-card-print-sheet \.case-card-segmented-section \{[^}]*break-before:/);
+  assert.match(css, /\.case-card-print-sheet \.case-card-land-starts-new-page \{ break-before: page; page-break-before: always; \}/);
   assert.match(css, /\.case-card-print-sheet \.case-card-print-table-chunk\.is-continuation \{ break-before: page; page-break-before: always; \}/);
 });
 

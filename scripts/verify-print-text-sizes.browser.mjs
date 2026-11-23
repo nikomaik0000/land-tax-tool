@@ -49,7 +49,7 @@ async function writePdf(report, size, prepare) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const browserErrors = [];
   page.on("pageerror", (error) => browserErrors.push(error.message));
-  if (report.slug === "case-card") {
+  if (report.slug.startsWith("case-card")) {
     await page.addInitScript(() => {
       const addEventListenerNative = window.addEventListener;
       window.addEventListener = function addEventListenerWithoutCaseCardRebuild(type, listener, options) {
@@ -76,7 +76,7 @@ async function writePdf(report, size, prepare) {
   const path = join(output, filename);
   await page.pdf({ path, preferCSSPageSize: true, printBackground: true, displayHeaderFooter: false });
   assert.deepEqual(browserErrors, []);
-  results.push({ report: report.slug, size, filename, fontSize: layout.fontSize });
+  results.push({ report: report.slug, size, filename, fontSize: layout.fontSize, details: prepared.details });
   await page.close();
 }
 
@@ -192,22 +192,27 @@ const zoning = queryReport({
   rows: Array.from({ length: 42 }, (_, index) => ({ city: "臺北市", district: "大安區", section: "學府段", subsection: "三小段", number: `${436 + index}-0000`, type: "都市土地", zoning: `${longText}（第 ${index + 1} 筆）`, use: "住宅區建築使用", status: "查詢成功" })),
 });
 
-const caseCard = {
-  slug: "case-card", path: "case-documents.html", key: "landTool.caseCardPrintTextSize",
-  selector: (size) => `input[name="caseCardPrintTextSize"][value="${size}"]`,
-  expected: { small: "10.6667px", medium: "12px", large: "13.3333px" },
-  async prepare(page, size) {
-    return page.evaluate(async (textSize) => {
+function caseCardReport(slug, scenario) {
+  return {
+    slug, path: "case-documents.html", key: "landTool.caseCardPrintTextSize",
+    selector: (size) => `input[name="caseCardPrintTextSize"][value="${size}"]`,
+    expected: { small: "10.6667px", medium: "12px", large: "13.3333px" },
+    prepare: (page, size) => prepareCaseCard(page, size, { ...scenario, ...(scenario.sizeOverrides?.[size] || {}) }),
+  };
+}
+
+async function prepareCaseCard(page, size, scenario) {
+  return page.evaluate(async ({ textSize, options }) => {
       const { createCaseDocumentState, renderCaseCard } = await import("/js/case-documents-model.js");
       const { preparePrintableCaseCard, findOversizedCaseCardRows } = await import("/js/case-documents-print.js");
       const state = createCaseDocumentState();
       Object.assign(state.caseInfo, { district: "大安區", caseNumber: "驗證字第 20261112 號", registrationReason: "買賣", reasonDate: "115.11.12", caseType: "sale" });
       state.partySettings.showShare = true;
-      state.parties = Array.from({ length: 14 }, (_, index) => ({ id: `party-${index}`, title: index < 7 ? "權利人" : "義務人", name: `當事人姓名${index + 1}`, birthDate: "075.03.12", idNumber: `A1234567${String(index).padStart(2, "0")}`, address: `臺北市大安區敦化南路二段${100 + index}巷${20 + index}弄${8 + index}號${12 + index}樓之${index + 1}暨新北市板橋區文化路一段長地址測試大樓第${index + 1}室`, share: `土地 1/${index + 2}、建物 1/${index + 3}`, phoneNote: `02-1234567${index}\n聯絡備註第${index + 1}筆`, interests: [] }));
-      state.lands = Array.from({ length: 28 }, (_, index) => ({ id: `land-${index}`, section: index < 14 ? "學府" : "信義", subsection: index < 14 ? "三" : "五", landNumber: `${436 + index}-0000`, area: `${30 + index}.25`, registeredArea: `${930 + index}.25`, announcedCurrentValue: `${448000 + index * 100}`, shareNumerator: 1, shareDenominator: 24, totalCurrentValue: `${5600000 + index * 1000}`, previousTransferText: `民國 81 年 9 月\n每平方公尺 120,000 元\n持分移轉完整記錄第 ${index + 1} 筆` }));
+      state.parties = Array.from({ length: options.partyCount }, (_, index) => ({ id: `party-${index}`, title: index < Math.ceil(options.partyCount / 2) ? "權利人" : "義務人", name: `當事人姓名${index + 1}`, birthDate: "075.03.12", idNumber: `A1234567${String(index).padStart(2, "0")}`, address: `臺北市大安區敦化南路二段${100 + index}巷${20 + index}弄${8 + index}號${12 + index}樓之${index + 1}${options.longAddresses ? `暨新北市板橋區文化路一段長地址測試大樓第${index + 1}室` : ""}${index === options.partyCount - 1 ? options.lastPartyAddressExtra || "" : ""}`, share: `土地 1/${index + 2}、建物 1/${index + 3}`, phoneNote: `02-1234567${index}\n聯絡備註第${index + 1}筆`, interests: [] }));
+      state.lands = Array.from({ length: options.landCount }, (_, index) => ({ id: `land-${index}`, section: index < 14 ? "學府" : "信義", subsection: index < 14 ? "三" : "五", landNumber: `${436 + index}-0000`, area: `${30 + index}.25`, registeredArea: `${930 + index}.25`, announcedCurrentValue: `${448000 + index * 100}`, shareNumerator: 1, shareDenominator: 24, totalCurrentValue: `${5600000 + index * 1000}`, previousTransferText: `民國 81 年 9 月\n每平方公尺 120,000 元${options.longLandRows ? `\n持分移轉完整記錄第 ${index + 1} 筆` : ""}` }));
       state.buildingMeta = { ...state.buildingMeta, material: "鋼筋混凝土造", totalFloors: "十五層" };
-      state.buildings = Array.from({ length: 14 }, (_, index) => ({ id: `building-${index}`, buildingNumber: `${1200 + index}-000`, address: `臺北市大安區長文字測試路${index + 1}號${index + 1}樓之${index + 1}，完整門牌不得裁切`, floor: `${index + 2}層`, area: `${80 + index}.5`, shareNumerator: 1, shareDenominator: 12, accessoryText: "陽台、雨遮及其他附屬建物完整說明", currentValue: `${1800000 + index * 1000}`, taxNumber: `DA-${String(index + 1).padStart(6, "0")}` }));
-      state.commonParts = Array.from({ length: 10 }, (_, index) => ({ id: `common-${index}`, buildingNumber: `${9000 + index}-000`, area: `${120 + index}.35`, shareNumerator: index + 1, shareDenominator: 10000, relatedMainBuildingNumber: index < 5 ? "1200-000" : "1201-000", relatedMainBuildingNumberRaw: index < 5 ? "1200-000" : "1201-000", relationStatus: "confirmed" }));
+      state.buildings = Array.from({ length: options.buildingCount }, (_, index) => ({ id: `building-${index}`, buildingNumber: `${1200 + index}-000`, address: `臺北市大安區長文字測試路${index + 1}號${index + 1}樓之${index + 1}，完整門牌不得裁切`, floor: `${index + 2}層`, area: `${80 + index}.5`, shareNumerator: 1, shareDenominator: 12, accessoryText: "陽台、雨遮及其他附屬建物完整說明", currentValue: `${1800000 + index * 1000}`, taxNumber: `DA-${String(index + 1).padStart(6, "0")}` }));
+      state.commonParts = Array.from({ length: options.commonCount }, (_, index) => ({ id: `common-${index}`, buildingNumber: `${9000 + index}-000`, area: `${120 + index}.35`, shareNumerator: index + 1, shareDenominator: 10000, relatedMainBuildingNumber: index < 5 ? "1200-000" : "1201-000", relatedMainBuildingNumberRaw: index < 5 ? "1200-000" : "1201-000", relationStatus: "confirmed" }));
       const root = document.querySelector("#caseCardPrintRoot");
       root.style.display = "block";
       const article = preparePrintableCaseCard(root, renderCaseCard(state), textSize);
@@ -215,20 +220,60 @@ const caseCard = {
       const expectedRows = state.parties.length + state.lands.length + state.buildings.length + state.commonParts.length;
       const actualRows = article.querySelectorAll(".case-card-table tbody tr").length;
       if (actualRows !== expectedRows) throw new Error(`case-card row mismatch: expected ${expectedRows}, got ${actualRows}`);
-      for (const marker of ["當事人姓名14", "463-0000", "1213-000", "9009-000"]) {
-        if (!article.textContent.includes(marker)) throw new Error(`missing case-card marker: ${marker}`);
-      }
       const firstPrintedArea = article.querySelector(".land-card-table tbody tr td:nth-child(4)")?.textContent.trim();
       if (firstPrintedArea !== "930.25") {
         throw new Error("case-card must print registered area without substituting transaction area");
       }
-      return { rootSelector: "#caseCardPrintRoot", fontSelector: "#caseCardPrintRoot .land-card-table" };
-    }, size);
-  },
-};
+      const landSection = article.querySelector(".land-card-section");
+      const startsNewPage = landSection.dataset.printStartsNewPage === "true";
+      const chunks = [...landSection.querySelectorAll(".land-card-table")];
+      if (options.expectStartsNewPage !== null && startsNewPage !== options.expectStartsNewPage) {
+        throw new Error(`unexpected first land page break (${textSize}): expected ${options.expectStartsNewPage}, got ${startsNewPage}; available=${landSection.dataset.printAvailableHeight}, minimum=${landSection.dataset.printMinimumHeight}, previousPages=${landSection.dataset.printPreviousPages}`);
+      }
+      if (chunks.some((chunk) => chunk.tHead?.rows.length !== 1)) throw new Error("every land chunk must contain one complete header");
+      if (chunks.reduce((sum, chunk) => sum + chunk.tBodies[0].rows.length, 0) !== options.landCount) throw new Error("land chunk rows must be complete and unique");
+      const printedLandNumbers = chunks.flatMap((chunk) => [...chunk.tBodies[0].rows].map((row) => row.cells[2].textContent.trim()));
+      const expectedLandNumbers = state.lands.map((land) => land.landNumber);
+      if (JSON.stringify(printedLandNumbers) !== JSON.stringify(expectedLandNumbers)) throw new Error("land chunk order contains a missing or duplicate row");
+      for (const marker of [
+        ...state.parties.map((party) => party.name),
+        ...state.buildings.map((building) => building.buildingNumber),
+        ...state.commonParts.map((commonPart) => commonPart.buildingNumber),
+      ]) {
+        if (!article.textContent.includes(marker)) throw new Error(`missing case-card marker: ${marker}`);
+      }
+      if (options.expectPartyPagination && Number(landSection.dataset.printPreviousPages) < 2) throw new Error("party table pagination was not included in the print cursor");
+      return {
+        rootSelector: "#caseCardPrintRoot",
+        fontSelector: "#caseCardPrintRoot .land-card-table",
+        details: {
+          startsNewPage,
+          chunkCount: chunks.length,
+          firstChunkRows: chunks[0].tBodies[0].rows.length,
+          previousPages: Number(landSection.dataset.printPreviousPages),
+          availableHeight: Number(landSection.dataset.printAvailableHeight),
+          minimumHeight: Number(landSection.dataset.printMinimumHeight),
+        },
+      };
+    }, { textSize: size, options: scenario });
+}
+
+const oneLandCaseCard = caseCardReport("case-card-one-land", { partyCount: 2, landCount: 1, buildingCount: 0, commonCount: 0, longAddresses: false, longLandRows: false, expectStartsNewPage: false, expectPartyPagination: false });
+const twoLandCaseCard = caseCardReport("case-card-two-land", { partyCount: 2, landCount: 2, buildingCount: 0, commonCount: 0, longAddresses: false, longLandRows: false, expectStartsNewPage: false, expectPartyPagination: false });
+const insufficientLandCaseCard = caseCardReport("case-card-insufficient-land-space", {
+  partyCount: 10, landCount: 2, buildingCount: 0, commonCount: 0, longAddresses: true,
+  lastPartyAddressExtra: "；另附完整送達地址及聯絡處所資料供列印換頁邊界驗證",
+  longLandRows: true, expectStartsNewPage: true, expectPartyPagination: false,
+  sizeOverrides: { medium: { partyCount: 8 }, large: { partyCount: 6 } },
+});
+const caseCard = caseCardReport("case-card", { partyCount: 14, landCount: 28, buildingCount: 14, commonCount: 10, longAddresses: true, longLandRows: true, expectStartsNewPage: null, expectPartyPagination: true });
 
 try {
-  for (const report of [transcript, prorationSingle, prorationBatch, landValue, landNumber, zoning, caseCard]) {
+  const allReports = [transcript, prorationSingle, prorationBatch, landValue, landNumber, zoning, oneLandCaseCard, twoLandCaseCard, insufficientLandCaseCard, caseCard];
+  const reportFilter = process.env.PRINT_REPORT_FILTER;
+  const selectedReports = reportFilter ? allReports.filter((report) => report.slug === reportFilter) : allReports;
+  if (!selectedReports.length) throw new Error(`Unknown PRINT_REPORT_FILTER: ${reportFilter}`);
+  for (const report of selectedReports) {
     for (const size of sizes) await writePdf(report, size, report.prepare.bind(report));
   }
   await writeFile(join(output, "verification.json"), `${JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2)}\n`);

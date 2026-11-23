@@ -178,7 +178,7 @@
   .case-card-print-sheet .building-heading-group { break-inside: avoid; page-break-inside: avoid; }
   .case-card-print-sheet .building-card-table { break-before: avoid; page-break-before: avoid; }
   .case-card-print-sheet .common-part-block { break-before: auto; page-break-before: auto; }
-  .case-card-print-sheet .case-card-segmented-section { break-before: page; page-break-before: always; }
+  .case-card-print-sheet .case-card-land-starts-new-page { break-before: page; page-break-before: always; }
   .case-card-print-sheet .case-card-print-table-chunk { break-inside: avoid; page-break-inside: avoid; }
   .case-card-print-sheet .case-card-print-table-chunk.is-continuation { break-before: page; page-break-before: always; }
 }
