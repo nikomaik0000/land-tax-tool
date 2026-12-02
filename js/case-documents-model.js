@@ -23,16 +23,33 @@ const PARTY_ROLE_SUGGESTIONS = {
   other: [],
 };
 
-const FOUR_STEP_ITEMS = [
+const LEGACY_TAX_ITEMS = [
   ["filing", "申報"],
-  ["arrears", "查欠"],
-  ["pickup", "領件"],
-  ["notarization", "公證"],
+  ["arrears", "稅核"],
+];
+
+const GIFT_TAX_ITEMS = [
+  ["filing", "申報"],
+  ["assessment", "核稅"],
+  ["certificate", "證明"],
+];
+
+const RECEIPT_ITEMS = [
+  ["received", "收件"],
+  ["correction", "補正"],
+  ["tax-paid", "完稅"],
+];
+
+const FOUR_COLUMN_PROGRESS = [
+  taxGroup("land-value-tax", "土地增值稅", LEGACY_TAX_ITEMS),
+  taxGroup("deed-tax", "契稅", LEGACY_TAX_ITEMS),
+  taxGroup("gift-tax", "贈與稅", GIFT_TAX_ITEMS),
+  taxGroup("receipt", "收件", RECEIPT_ITEMS),
 ];
 
 const PROGRESS_DEFINITIONS = {
-  sale: [taxGroup("land-value-tax", "土地增值稅", FOUR_STEP_ITEMS), taxGroup("deed-tax", "契稅", FOUR_STEP_ITEMS)],
-  gift: [taxGroup("land-value-tax", "土地增值稅", FOUR_STEP_ITEMS), taxGroup("deed-tax", "契稅", FOUR_STEP_ITEMS)],
+  sale: FOUR_COLUMN_PROGRESS,
+  gift: FOUR_COLUMN_PROGRESS,
   inheritance: [taxGroup("estate-tax", "遺產稅", Array.from({ length: 6 }, (_, index) => [
     `item-${index + 1}`,
     `項目${toChineseNumber(index + 1)}（待確認）`,
@@ -576,11 +593,28 @@ export function renderCaseCard(state) {
 
 function renderProgress(groups, state) {
   if (!groups.length) return "";
-  return `<section class="case-card-section case-card-progress"><h3>稅務進度</h3><div class="tax-progress-groups">${groups.map((group) => `<div class="tax-progress-group"><h4>${escapeHtml(group.label)}</h4><div class="tax-progress-grid">${group.items.map((item) => {
+  const progressContent = groups.length === 4
+    ? renderFourColumnProgressTable(groups, state)
+    : renderProgressGroups(groups, state);
+  return `<section class="case-card-section case-card-progress"><h3>稅務進度</h3>${progressContent}</section>`;
+}
+
+function renderFourColumnProgressTable(groups, state) {
+  const rowCount = Math.max(...groups.map((group) => group.items.length));
+  return `<table class="tax-progress-table"><thead><tr>${groups.map((group) => `<th scope="col">${escapeHtml(group.label)}</th>`).join("")}</tr></thead><tbody>${Array.from({ length: rowCount }, (_, rowIndex) => `<tr>${groups.map((group) => {
+    const item = group.items[rowIndex];
+    if (!item) return '<td class="tax-progress-empty" aria-hidden="true"></td>';
     const key = `${group.id}:${item.id}`;
-    const label = stripConfirmationText(state.progressLabels[key] || item.label);
+    return `<td class="tax-progress-cell"><div class="tax-progress-item"><span>${escapeHtml(item.label)}</span><b>${cardText(formatRocDate(state.progressValues[key]))}</b></div></td>`;
+  }).join("")}</tr>`).join("")}</tbody></table>`;
+}
+
+function renderProgressGroups(groups, state) {
+  return `<div class="tax-progress-groups">${groups.map((group) => `<div class="tax-progress-group"><h4>${escapeHtml(group.label)}</h4><div class="tax-progress-grid">${group.items.map((item) => {
+    const key = `${group.id}:${item.id}`;
+    const label = stripConfirmationText(item.editableLabel ? state.progressLabels[key] || item.label : item.label);
     return `<div class="tax-progress-item"><span>${escapeHtml(label)}</span><b>${cardText(formatRocDate(state.progressValues[key]))}</b></div>`;
-  }).join("")}</div></div>`).join("")}</div></section>`;
+  }).join("")}</div></div>`).join("")}</div>`;
 }
 
 function taxGroup(id, label, items) {

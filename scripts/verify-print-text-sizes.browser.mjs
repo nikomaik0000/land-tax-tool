@@ -207,15 +207,47 @@ async function prepareCaseCard(page, size, scenario) {
       const { preparePrintableCaseCard, findOversizedCaseCardRows } = await import("/js/case-documents-print.js");
       const state = createCaseDocumentState();
       Object.assign(state.caseInfo, { district: "大安區", caseNumber: "驗證字第 20261112 號", registrationReason: "買賣", reasonDate: "115.11.12", caseType: "sale" });
+      Object.assign(state.progressValues, {
+        "land-value-tax:filing": "1151101",
+        "land-value-tax:arrears": "1151102",
+        "deed-tax:filing": "1151103",
+        "deed-tax:arrears": "1151104",
+        "gift-tax:filing": "1151105",
+        "gift-tax:assessment": "1151106",
+        "gift-tax:certificate": "1151107",
+        "receipt:received": "1151108",
+        "receipt:correction": "1151109",
+        "receipt:tax-paid": "1151110",
+      });
       state.partySettings.showShare = true;
       state.parties = Array.from({ length: options.partyCount }, (_, index) => ({ id: `party-${index}`, title: index < Math.ceil(options.partyCount / 2) ? "權利人" : "義務人", name: `當事人姓名${index + 1}`, birthDate: "075.03.12", idNumber: `A1234567${String(index).padStart(2, "0")}`, address: `臺北市大安區敦化南路二段${100 + index}巷${20 + index}弄${8 + index}號${12 + index}樓之${index + 1}${options.longAddresses ? `暨新北市板橋區文化路一段長地址測試大樓第${index + 1}室` : ""}${index === options.partyCount - 1 ? options.lastPartyAddressExtra || "" : ""}`, share: `土地 1/${index + 2}、建物 1/${index + 3}`, phoneNote: `02-1234567${index}\n聯絡備註第${index + 1}筆`, interests: [] }));
       state.lands = Array.from({ length: options.landCount }, (_, index) => ({ id: `land-${index}`, section: index < 14 ? "學府" : "信義", subsection: index < 14 ? "三" : "五", landNumber: `${436 + index}-0000`, area: `${30 + index}.25`, registeredArea: `${930 + index}.25`, announcedCurrentValue: `${448000 + index * 100}`, shareNumerator: 1, shareDenominator: 24, totalCurrentValue: `${5600000 + index * 1000}`, previousTransferText: `民國 81 年 9 月\n每平方公尺 120,000 元${options.longLandRows ? `\n持分移轉完整記錄第 ${index + 1} 筆` : ""}` }));
       state.buildingMeta = { ...state.buildingMeta, material: "鋼筋混凝土造", totalFloors: "十五層" };
       state.buildings = Array.from({ length: options.buildingCount }, (_, index) => ({ id: `building-${index}`, buildingNumber: `${1200 + index}-000`, address: `臺北市大安區長文字測試路${index + 1}號${index + 1}樓之${index + 1}，完整門牌不得裁切`, floor: `${index + 2}層`, area: `${80 + index}.5`, shareNumerator: 1, shareDenominator: 12, accessoryText: "陽台、雨遮及其他附屬建物完整說明", currentValue: `${1800000 + index * 1000}`, taxNumber: `DA-${String(index + 1).padStart(6, "0")}` }));
       state.commonParts = Array.from({ length: options.commonCount }, (_, index) => ({ id: `common-${index}`, buildingNumber: `${9000 + index}-000`, area: `${120 + index}.35`, shareNumerator: index + 1, shareDenominator: 10000, relatedMainBuildingNumber: index < 5 ? "1200-000" : "1201-000", relatedMainBuildingNumberRaw: index < 5 ? "1200-000" : "1201-000", relationStatus: "confirmed" }));
+      const cardHtml = renderCaseCard(state);
+      const preview = document.querySelector("#caseCardSheet");
+      preview.innerHTML = cardHtml;
       const root = document.querySelector("#caseCardPrintRoot");
       root.style.display = "block";
-      const article = preparePrintableCaseCard(root, renderCaseCard(state), textSize);
+      const article = preparePrintableCaseCard(root, cardHtml, textSize);
+      if (preview.querySelector(".tax-progress-table")?.outerHTML !== article.querySelector(".tax-progress-table")?.outerHTML) throw new Error("case-card preview and print progress tables must match");
+      const progressTable = article.querySelector(".tax-progress-table");
+      const progressHeaders = [...progressTable?.querySelectorAll("thead th") || []];
+      const progressRows = [...progressTable?.querySelectorAll("tbody tr") || []];
+      const progressEmptyCells = [...progressTable?.querySelectorAll(".tax-progress-empty") || []];
+      if (progressHeaders.length !== 4) throw new Error(`case-card progress header mismatch: expected 4, got ${progressHeaders.length}`);
+      if (progressRows.length !== 3 || progressRows.some((row) => row.cells.length !== 4)) throw new Error("case-card progress table must contain three complete four-cell rows");
+      if (progressEmptyCells.length !== 2 || progressEmptyCells.some((cell) => cell.childElementCount !== 0)) throw new Error("case-card progress table must contain two undecorated empty third-row cells");
+      const progressColumnWidths = progressHeaders.map((header) => header.getBoundingClientRect().width);
+      if (Math.max(...progressColumnWidths) - Math.min(...progressColumnWidths) > 1) throw new Error("case-card progress columns must have equal widths");
+      const emptyCellBorders = progressEmptyCells.map((cell) => {
+        const style = getComputedStyle(cell);
+        return [style.borderTopWidth, style.borderBottomWidth];
+      });
+      if (emptyCellBorders.some((widths) => widths.some((width) => width !== "1px"))) throw new Error("case-card progress empty cells must retain horizontal borders");
+      const progressOverflows = [...article.querySelectorAll(".case-card-progress *")].filter((element) => element.clientWidth > 0 && element.scrollWidth > element.clientWidth + 1);
+      if (progressOverflows.length) throw new Error(`case-card progress overflow: ${progressOverflows[0].className || progressOverflows[0].tagName}`);
       if (findOversizedCaseCardRows(article, 1).length < 1) throw new Error("oversized case-card row warning probe failed");
       const expectedRows = state.parties.length + state.lands.length + state.buildings.length + state.commonParts.length;
       const actualRows = article.querySelectorAll(".case-card-table tbody tr").length;
@@ -253,6 +285,11 @@ async function prepareCaseCard(page, size, scenario) {
           previousPages: Number(landSection.dataset.printPreviousPages),
           availableHeight: Number(landSection.dataset.printAvailableHeight),
           minimumHeight: Number(landSection.dataset.printMinimumHeight),
+          progressColumnWidths: progressColumnWidths.map((width) => Number(width.toFixed(2))),
+          progressRows: progressRows.length,
+          progressEmptyCellBorders: emptyCellBorders,
+          previewMatchesPrint: true,
+          progressHeight: Number(article.querySelector(".case-card-progress").getBoundingClientRect().height.toFixed(2)),
         },
       };
     }, { textSize: size, options: scenario });

@@ -17,12 +17,13 @@
 .party-display-options { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 18px; }
 .check-field { display: inline-flex; align-items: center; gap: 8px; color: #333333; font-size: 12px; }
 .check-field input { width: 16px; height: 16px; margin: 0; }
-.progress-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.progress-editor { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .progress-editor > .empty-state { grid-column: 1 / -1; }
 .progress-editor-group { border: 1px solid var(--ui-border); border-radius: 8px; }
 .progress-editor-group h3 { margin: 0; padding: 14px 16px; border-bottom: 1px solid var(--ui-border); font-size: 13px; font-weight: 600; }
-.progress-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.progress-editor-item { display: grid; grid-template-columns: minmax(72px, auto) minmax(0, 1fr); align-items: center; gap: 10px; min-height: 62px; margin: 0 -1px -1px 0; padding: 10px 12px; border-right: 1px solid var(--ui-border); border-bottom: 1px solid var(--ui-border); color: #333333; font-size: 12px; }
+.progress-editor-grid { display: grid; grid-template-columns: 1fr; }
+.progress-editor-group:only-child .progress-editor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.progress-editor-item { display: grid; grid-template-columns: minmax(48px, auto) minmax(0, 1fr); align-items: center; gap: 8px; min-height: 58px; margin: 0 -1px -1px 0; padding: 8px 10px; border-right: 1px solid var(--ui-border); border-bottom: 1px solid var(--ui-border); color: #333333; font-size: 12px; }
 .progress-editor-item input { height: 38px; min-width: 0; padding-inline: 9px; font-size: 12px; }
 .progress-editor-item .progress-label-input { width: 100%; border-color: transparent; background: var(--ui-surface); }
 .case-editor-scroll { max-width: 100%; overflow-x: auto; padding-bottom: 8px; }
@@ -83,16 +84,26 @@
 .case-card-section { margin-top: 7mm; }
 .case-card-section h3 { margin: 0 0 2.2mm; font-size: var(--case-card-section-size, 9pt); font-weight: 600; letter-spacing: 0.03em; }
 .case-card-section h4 { margin: 0; font-size: var(--case-card-subtitle-size, 8pt); font-weight: 600; }
-.tax-progress-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; }
-.tax-progress-groups:has(.tax-progress-group:only-child) { grid-template-columns: 1fr; }
+.tax-progress-table { width: 100%; table-layout: fixed; border-collapse: collapse; border: 1.5px solid #000000; }
+.tax-progress-table th,
+.tax-progress-table td { width: 25%; border: 1px solid #000000; }
+.tax-progress-table th { padding: 1.4mm 1mm; font-size: var(--case-card-subtitle-size, 8pt); font-weight: 600; text-align: center; }
+.tax-progress-table td { height: 6.5mm; padding: 0; vertical-align: middle; }
+.tax-progress-table .tax-progress-item { min-height: 6.5mm; height: 100%; border: 0; }
+.tax-progress-table .tax-progress-item span { padding: 0.8mm 1.2mm; }
+.tax-progress-table .tax-progress-item b { min-height: 6.5mm; padding: 0.8mm 1.2mm; }
+.tax-progress-groups { display: grid; grid-template-columns: 1fr; }
 .tax-progress-group { border: 1.5px solid #000000; }
 .tax-progress-group h4 { padding: 2mm; border-bottom: 1px solid #000000; text-align: center; }
 .tax-progress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.tax-progress-item { display: grid; grid-template-columns: auto minmax(17mm, 1fr); align-items: center; min-height: 8mm; border-right: 1px solid #000000; border-bottom: 1px solid #000000; }
-.tax-progress-item:nth-child(2n) { border-right: 0; }
-.tax-progress-item:nth-last-child(-n + 2) { border-bottom: 0; }
-.tax-progress-item span { padding: 1.6mm 2mm; font-weight: 600; white-space: nowrap; }
-.tax-progress-item b { min-height: 8mm; padding: 1.6mm 2mm; border-left: 1px solid #000000; font-weight: 400; overflow-wrap: anywhere; }
+.tax-progress-item { display: grid; grid-template-columns: auto minmax(17mm, 1fr); align-items: center; }
+.tax-progress-grid .tax-progress-item { min-height: 8mm; border-right: 1px solid #000000; border-bottom: 1px solid #000000; }
+.tax-progress-grid .tax-progress-item:nth-child(2n) { border-right: 0; }
+.tax-progress-grid .tax-progress-item:nth-last-child(-n + 2) { border-bottom: 0; }
+.tax-progress-item span { font-weight: 600; white-space: nowrap; }
+.tax-progress-item b { border-left: 1px solid #000000; font-weight: 400; overflow-wrap: anywhere; }
+.tax-progress-grid .tax-progress-item span { padding: 1.6mm 2mm; }
+.tax-progress-grid .tax-progress-item b { min-height: 8mm; padding: 1.6mm 2mm; }
 .case-card-table { border: 1.5px solid #000000; font-size: var(--case-card-table-size, 7.3pt); }
 .case-card-table th,
 .case-card-table td { padding: 2.1mm 1.6mm; border: 1px solid #000000; line-height: 1.45; vertical-align: middle; }
@@ -140,6 +151,7 @@
 .building-card-table .card-accessory { white-space: normal; overflow-wrap: anywhere; }
 .case-card-meta th,
 .case-card-table th,
+.tax-progress-table th,
 .tax-progress-group h4,
 .tax-progress-item span { letter-spacing: 0.03em; }
 .common-part-block { margin-top: 2mm; }
@@ -198,4 +210,8 @@
   .land-editor-table { min-width: 900px; }
   .building-editor-table { min-width: 1020px; }
   .common-editor-table { min-width: 650px; }
+}
+
+@media (min-width: 761px) and (max-width: 1100px) {
+  .progress-editor { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

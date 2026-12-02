@@ -84,7 +84,8 @@ test("列印時隱藏網站與編輯介面且不使用縮放字體", () => {
 test("預覽與列印共用黑色外框、內線及字距規則", () => {
   assert.match(css, /\.case-card-meta \{ border: 1\.5px solid #000000;/);
   assert.match(css, /\.case-card-table \{ border: 1\.5px solid #000000;/);
-  assert.match(css, /\.tax-progress-group \{ border: 1\.5px solid #000000; \}/);
+  assert.match(css, /\.tax-progress-table \{[^}]*border: 1\.5px solid #000000;/s);
+  assert.match(css, /\.tax-progress-table th,\s*\.tax-progress-table td \{[^}]*border: 1px solid #000000;/s);
   assert.match(css, /\.case-card-table \{ width: 100%; border-collapse: collapse;/);
   assert.match(css, /\.case-card-meta td \{[^}]*border: 1px solid #000000;/s);
   assert.match(css, /\.case-card-table td \{[^}]*border: 1px solid #000000;/s);
@@ -93,6 +94,15 @@ test("預覽與列印共用黑色外框、內線及字距規則", () => {
   assert.match(css, /\.case-card-table th,[\s\S]*letter-spacing: 0\.03em;/);
   const printBlock = css.slice(css.indexOf("@media print"));
   assert.doesNotMatch(printBlock, /border(?:-color)?:[^;}]*#(?:999|ccc)/i);
+});
+
+test("買賣與贈與進度採單一四欄三列表格，遺產稅群組維持兩欄", () => {
+  assert.match(css, /\.tax-progress-table \{ width: 100%; table-layout: fixed; border-collapse: collapse;/);
+  assert.match(css, /\.tax-progress-table th,\s*\.tax-progress-table td \{ width: 25%;/s);
+  assert.match(css, /\.tax-progress-table th \{[^}]*font-weight: 600; text-align: center;/s);
+  assert.match(css, /\.tax-progress-table td \{ height: 6\.5mm; padding: 0;/);
+  assert.match(css, /\.tax-progress-table \.tax-progress-item \{[^}]*border: 0;/s);
+  assert.match(css, /\.tax-progress-grid \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
 });
 
 test("英文副標移除且共有部分維持次層標題", () => {

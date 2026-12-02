@@ -95,6 +95,49 @@ test("舊式案件內容缺少文件欄位時使用安全預設值", () => {
   assert.equal(restored.realPriceFiling.applicantKind, "16");
 });
 
+test("新版六個進度欄位可隨案件 JSON 儲存並重新載入", () => {
+  const caseState = createCaseDocumentState();
+  caseState.caseInfo.caseType = "gift";
+  const expected = {
+    "gift-tax:filing": "1140401",
+    "gift-tax:assessment": "1140402",
+    "gift-tax:certificate": "1140403",
+    "receipt:received": "1140501",
+    "receipt:correction": "1140502",
+    "receipt:tax-paid": "1140503",
+  };
+  Object.assign(caseState.progressValues, expected);
+  const serialized = buildCaseDocumentsData(caseState, createAuthorizationDocumentState(), createRealPriceFilingDraft());
+  const restored = normalizeCaseDocumentsData(JSON.parse(JSON.stringify(serialized)));
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(expected).map((key) => [key, restored.caseState.progressValues[key]])),
+    expected,
+  );
+});
+
+test("舊案件隱藏的領件與公證日期往返儲存後仍保留", () => {
+  const legacy = normalizeCaseDocumentsData({
+    caseState: {
+      caseInfo: { caseType: "sale" },
+      progressValues: {
+        "land-value-tax:pickup": "1130101",
+        "land-value-tax:notarization": "1130102",
+        "deed-tax:pickup": "1130201",
+        "deed-tax:notarization": "1130202",
+      },
+    },
+  });
+  const roundTrip = normalizeCaseDocumentsData(JSON.parse(JSON.stringify(buildCaseDocumentsData(
+    legacy.caseState,
+    legacy.authorizationDocuments,
+    legacy.realPriceFiling,
+  ))));
+  assert.equal(roundTrip.caseState.progressValues["land-value-tax:pickup"], "1130101");
+  assert.equal(roundTrip.caseState.progressValues["land-value-tax:notarization"], "1130102");
+  assert.equal(roundTrip.caseState.progressValues["deed-tax:pickup"], "1130201");
+  assert.equal(roundTrip.caseState.progressValues["deed-tax:notarization"], "1130202");
+});
+
 test("介面只有一組共用案件工具列，並提供常用代理人 Email", async () => {
   const html = await readFile(new URL("../case-documents.html", import.meta.url), "utf8");
   assert.equal((html.match(/id="saveCaseDocuments"/g) || []).length, 1);

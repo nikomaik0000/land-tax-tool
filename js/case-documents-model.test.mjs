@@ -19,17 +19,73 @@ import {
 } from "./case-documents-model.js";
 import { parseWangBuildingExport, parseWangLandExport } from "./wang-case-parser.js";
 
-test("案件類型進度規則維持不變，空白日期仍保留八個格位", () => {
+test("買賣與贈與使用四組十欄進度，繼承仍保留遺產稅六項", () => {
   const state = createCaseDocumentState();
-  assert.deepEqual(getProgressGroups("sale").map((group) => group.items.length), [4, 4]);
+  assert.deepEqual(getProgressGroups("sale").map((group) => group.items.length), [2, 2, 3, 3]);
+  assert.deepEqual(getProgressGroups("gift").map((group) => group.items.length), [2, 2, 3, 3]);
   assert.equal(getProgressGroups("inheritance")[0].items.length, 6);
+  assert.deepEqual(getProgressGroups("mortgage"), []);
+  assert.deepEqual(getProgressGroups("cancellation"), []);
+  assert.deepEqual(getProgressGroups("other"), []);
   state.caseInfo.caseType = "sale";
   const html = renderCaseCard(state);
   assert.match(html, /土地增值稅/);
   assert.match(html, /契稅/);
-  assert.equal((html.match(/class="tax-progress-item"/g) || []).length, 8);
+  assert.match(html, /贈與稅/);
+  assert.match(html, /收件/);
+  assert.equal((html.match(/class="tax-progress-table"/g) || []).length, 1);
+  assert.equal((html.match(/<th scope="col">/g) || []).length, 4);
+  assert.equal((html.match(/<tbody><tr>/g) || []).length, 1);
+  assert.equal((html.match(/<\/tr><tr>/g) || []).length, 2);
+  assert.equal((html.match(/class="tax-progress-cell"/g) || []).length, 10);
+  assert.equal((html.match(/class="tax-progress-empty"/g) || []).length, 2);
+  assert.equal((html.match(/class="tax-progress-item"/g) || []).length, 10);
+  assert.doesNotMatch(html, /領件|公證/);
   assert.doesNotMatch(html, /CASE FILE|case-card-kicker/);
   assert.match(html, /<h2>案件資料卡<\/h2>/);
+});
+
+test("舊案件進度日期與 key 全數保留，查欠日期改以稅核顯示", () => {
+  const legacy = normalizeCaseDocumentState({
+    caseInfo: { caseType: "sale" },
+    progressValues: {
+      "land-value-tax:filing": "1140101",
+      "land-value-tax:arrears": "1140102",
+      "land-value-tax:pickup": "1140103",
+      "land-value-tax:notarization": "1140104",
+      "deed-tax:filing": "1140201",
+      "deed-tax:arrears": "1140202",
+      "deed-tax:pickup": "1140203",
+      "deed-tax:notarization": "1140204",
+    },
+    progressLabels: {
+      "land-value-tax:arrears": "查欠",
+      "deed-tax:arrears": "查欠",
+    },
+  });
+  assert.equal(legacy.progressValues["land-value-tax:pickup"], "1140103");
+  assert.equal(legacy.progressValues["land-value-tax:notarization"], "1140104");
+  assert.equal(legacy.progressValues["deed-tax:pickup"], "1140203");
+  assert.equal(legacy.progressValues["deed-tax:notarization"], "1140204");
+  const html = renderCaseCard(legacy);
+  assert.match(html, /稅核<\/span><b>114\.01\.02/);
+  assert.match(html, /稅核<\/span><b>114\.02\.02/);
+  assert.doesNotMatch(html, /查欠|領件|公證|114\.01\.03|114\.01\.04|114\.02\.03|114\.02\.04/);
+});
+
+test("繼承案件遺產稅自訂名稱與日期維持原行為", () => {
+  const state = createCaseDocumentState();
+  state.caseInfo.caseType = "inheritance";
+  state.progressLabels["estate-tax:item-1"] = "申報遺產稅";
+  state.progressValues["estate-tax:item-1"] = "1140305";
+  const html = renderCaseCard(state);
+  assert.match(html, /遺產稅/);
+  assert.match(html, /申報遺產稅/);
+  assert.match(html, /114\.03\.05/);
+  assert.doesNotMatch(html, /土地增值稅|契稅|贈與稅/);
+  assert.doesNotMatch(html, /tax-progress-table/);
+  assert.equal((html.match(/class="tax-progress-group"/g) || []).length, 1);
+  assert.equal((html.match(/class="tax-progress-item"/g) || []).length, 6);
 });
 
 test("日期統一為民國格式，登記原因只自動對照已確認的 21 與 25", () => {
