@@ -2,7 +2,7 @@ import { state } from "./state.js";
 import { formatArea, formatLandNumber, formatMoney } from "./formatters.js?v=20260819-25";
 import { ownerName } from "./relationships.js";
 import { normalizeDistrict } from "./land-value-normalization.js";
-import { getFinalTransferTaxes, isPublicFacilityLand } from "./land-zoning.js";
+import { getFinalTransferTaxes, isPublicFacilityLand, normalizeTaxExemptionStatus } from "./land-zoning.js";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[char]);
 
@@ -24,6 +24,7 @@ const compactHouseLabel = (house, index) => { const address = String(house.addre
 
 function basicLandCells(land, rowSpan) {
   const span = ` rowspan="${rowSpan}"`;
+  const exemptionStatus = normalizeTaxExemptionStatus(land.taxExemptionStatus);
   const zoning = state.displayOptions.showLandZoning
     ? `<td class="land-basic-cell zoning-cell"${span}><textarea data-field="zoning" aria-label="使用分區" rows="2">${escapeHtml(land.zoning)}</textarea>${land.zoningStatus === "unsupported" ? '<span class="table-cell-hint">新北市尚未支援自動查詢</span>' : ""}</td>`
     : "";
@@ -35,13 +36,14 @@ function basicLandCells(land, rowSpan) {
     <td class="land-basic-cell"${span}>${relationshipSelect("ownerId", land.ownerId, state.owners.map((owner) => ({ value: owner.id, label: owner.name || "（未命名）" })), "所有權人")}</td>
     <td class="land-basic-cell"${span}>${relationshipSelect("houseId", land.houseId, [{ value: "", label: "無房屋" }, ...state.houses.map((house, index) => ({ value: house.id, label: compactHouseLabel(house, index), title: house.address }))], "對應房屋")}</td>
     <td class="land-basic-cell numeric"${span}>${input("announcedValue", land.announcedValue || "", "公告現值", true, "money")}</td>
+    <td class="land-basic-cell"${span}><select data-field="taxExemptionStatus" aria-label="免稅認定"><option value="pending"${exemptionStatus === "pending" ? " selected" : ""}>待確認</option><option value="exempt"${exemptionStatus === "exempt" ? " selected" : ""}>確認免稅</option><option value="taxable"${exemptionStatus === "taxable" ? " selected" : ""}>確認不免稅</option></select>${isPublicFacilityLand(land) && exemptionStatus === "pending" ? '<span class="table-cell-hint">查得公共設施用地，仍須人工確認免稅資格</span>' : ""}</td>
     `;
 }
 
 function transferCells(land, transfer, index) {
   if (!transfer) return `<td></td><td class="numeric"></td><td></td><td class="numeric"></td><td></td><td class="numeric"></td><td class="numeric"></td>`;
   const taxes = getFinalTransferTaxes(land, transfer);
-  const hint = `<span class="table-cell-hint public-facility-tax-hint"${isPublicFacilityLand(land) ? "" : " hidden"}>使用分區含公共設施用地，稅額依設定歸零</span>`;
+  const hint = `<span class="table-cell-hint public-facility-tax-hint"${taxes.exempt ? "" : " hidden"}>已確認免稅；原始試算結果仍保留</span>`;
   return `<td><div class="share-fields">${transferInput("shareNumerator", transfer, index, "持分分子")}<span>/</span>${transferInput("shareDenominator", transfer, index, "持分分母")}</div></td>
     <td class="numeric"><output class="current-value" data-current-value>${formatMoney(transfer.currentValue)}</output></td>
     <td>${transferInput("date", transfer, index, "前次移轉日期")}</td>

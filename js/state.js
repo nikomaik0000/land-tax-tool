@@ -1,6 +1,7 @@
 import { createDefaultReportConfiguration } from "./report-settings.js";
 import { loadSessionState } from "./session-state.js";
 import { migrateRelationshipState } from "./relationships.js";
+import { normalizeTaxExemptionStatus } from "./land-zoning.js";
 
 const reportConfiguration = createDefaultReportConfiguration();
 reportConfiguration.displayOptions.noteTextSize = "medium";
@@ -52,7 +53,7 @@ export function createEmptyLand(overrides = {}) {
     id: createId(), sourceFileId: null, city: "臺北市", district: "", section: "", subsection: "",
     landNumber: "", rawLandNumber: "", area: 0, owner: state.owner, ownerId: state.owners[0]?.id ?? null, houseId: null, announcedValue: 0,
     shareNumerator: 1, shareDenominator: 1, previousTransfers: [],
-    currentValue: 0, zoning: "", zonings: [], zoningStatus: "", zoningManual: false, ...overrides
+    currentValue: 0, zoning: "", zonings: [], zoningStatus: "", zoningManual: false, taxExemptionStatus: "pending", ...overrides
   };
   return { ...land, ...migrateTransferShares(land) };
 }
@@ -63,6 +64,7 @@ state.lands = (state.lands ?? []).map((land) => ({
   zonings: Array.isArray(land.zonings) ? land.zonings : (land.zoning ? [String(land.zoning)] : []),
   zoningStatus: String(land.zoningStatus ?? ""),
   zoningManual: Boolean(land.zoningManual),
+  taxExemptionStatus: normalizeTaxExemptionStatus(land.taxExemptionStatus),
   ...migrateTransferShares(land)
 }));
 

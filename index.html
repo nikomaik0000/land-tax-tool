@@ -68,6 +68,7 @@
 
     <section class="section" aria-labelledby="excel-upload-title">
       <div class="section-heading"><h2 id="excel-upload-title">Excel 匯入</h2><p>支援 .xls / .xlsx；匯入後直接進入同一份土地資料確認與試算流程。</p></div>
+      <label class="field"><span>Excel 未含縣市時使用</span><input id="vatExcelFallbackCity" list="vatExcelCityOptions" placeholder="請選擇或輸入縣市"><datalist id="vatExcelCityOptions"><option value="臺北市"><option value="新北市"><option value="桃園市"><option value="臺中市"><option value="臺南市"><option value="高雄市"><option value="基隆市"><option value="新竹市"><option value="嘉義市"><option value="宜蘭縣"><option value="新竹縣"><option value="苗栗縣"><option value="彰化縣"><option value="南投縣"><option value="雲林縣"><option value="嘉義縣"><option value="屏東縣"><option value="臺東縣"><option value="花蓮縣"><option value="澎湖縣"><option value="金門縣"><option value="連江縣"></datalist><small>來源檔缺少縣市時為必填；不會依行政區自行推定。</small></label>
       <div id="excelUploadZone" class="upload-zone">
         <p class="upload-title">選擇土地資料 Excel</p><p>可點擊選擇，亦可拖曳至此</p>
         <label class="btn btn-secondary file-picker" for="vatExcelFile">選擇 Excel</label>
@@ -90,14 +91,14 @@
           <colgroup>
             <col class="col-district"><col class="col-section"><col class="col-subsection"><col class="col-land-number">
             <col class="col-zoning" data-zoning-column hidden>
-            <col class="col-area"><col class="col-owner"><col class="col-house"><col class="col-announced"><col class="col-share">
+            <col class="col-area"><col class="col-owner"><col class="col-house"><col class="col-announced"><col class="col-exemption"><col class="col-share">
             <col class="col-current"><col class="col-transfer-date"><col class="col-transfer-value"><col class="col-index">
             <col class="col-tax"><col class="col-tax"><col class="col-action">
           </colgroup>
           <thead>
             <tr>
               <th>區</th><th>段</th><th>小段</th><th>地號</th><th data-zoning-column hidden>使用分區</th><th class="numeric">面積</th>
-              <th>所有權人</th><th>對應房屋</th><th class="numeric">公告現值</th><th>持分</th><th class="numeric">總現值</th>
+              <th>所有權人</th><th>對應房屋</th><th class="numeric">公告現值</th><th>免稅認定</th><th>持分</th><th class="numeric">總現值</th>
               <th>前次移轉日期</th><th class="numeric">前次移轉現值</th><th class="numeric">物價指數</th>
               <th class="numeric">自用增值稅</th><th class="numeric">一般增值稅</th><th>操作</th>
             </tr>

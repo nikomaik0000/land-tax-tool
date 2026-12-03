@@ -10,7 +10,7 @@ import { createDefaultReportConfiguration, createReportSettings } from "./report
 import { clearSessionState, loadSessionState, saveSessionState } from "./session-state.js";
 import { ensureOwner, migrateRelationshipState } from "./relationships.js";
 import { loadTaipeiZoningManifest, lookupZoningRecords } from "./zoning-source.js";
-import { applyLandZoningResults, getFinalTransferTaxes, isPublicFacilityLand, setManualLandZoning } from "./land-zoning.js";
+import { applyLandZoningResults, getFinalTransferTaxes, setManualLandZoning } from "./land-zoning.js";
 import { normalizeTranscriptZoningRecord } from "./transcript-zoning.js";
 import { setupCaseFileActions } from "./case-file.js";
 import { loadPrintTextSize, savePrintTextSize } from "./print-text-size.js";
@@ -126,7 +126,7 @@ function renderRows() {
   elements.tableWrap.hidden = transcriptState.lands.length === 0;
   elements.tableEmpty.hidden = transcriptState.lands.length > 0;
   document.querySelectorAll("[data-transcript-zoning-column]").forEach((cell) => { cell.hidden = !transcriptState.displayOptions.showLandZoning; });
-  elements.rows.innerHTML = transcriptState.lands.map((land) => { const taxes = getFinalTransferTaxes(land, land.previousTransfers[0]); const exempt = isPublicFacilityLand(land); return `<tr data-land-id="${land.id}">
+  elements.rows.innerHTML = transcriptState.lands.map((land) => { const taxes = getFinalTransferTaxes(land, land.previousTransfers[0]); return `<tr data-land-id="${land.id}">
     <td class="sequence-cell"><output>${escapeHtml(formatSequence(land.rawSequence))}</output></td>
     <td class="district-cell">${input(land, "district", "區")}</td>
     <td class="section-cell">${input(land, "section", "段")}</td>
@@ -141,7 +141,7 @@ function renderRows() {
     <td>${transferInput(land, "date", "前次移轉日期")}</td>
     <td class="numeric">${transferInput(land, "previousValue", "前次移轉現值", "money")}</td>
     <td class="transfer-index">${transferInput(land, "priceIndex", "物價指數")}</td>
-    <td class="numeric">${transferInput({ ...land, previousTransfers: [{ ...land.previousTransfers[0], selfUseTax: taxes.finalSelfUseTax }] }, "selfUseTax", "自用增值稅", "money")}${exempt ? '<span class="table-cell-hint">公共設施用地，稅額歸零</span>' : ""}</td>
+    <td class="numeric">${transferInput({ ...land, previousTransfers: [{ ...land.previousTransfers[0], selfUseTax: taxes.finalSelfUseTax }] }, "selfUseTax", "自用增值稅", "money")}${taxes.exempt ? '<span class="table-cell-hint">已人工確認免稅；原始試算結果仍保留</span>' : (taxes.zoningSuggestsPublicFacility ? '<span class="table-cell-hint">公共設施用地仍須人工確認免稅資格</span>' : "")}</td>
     <td class="numeric">${transferInput({ ...land, previousTransfers: [{ ...land.previousTransfers[0], generalTax: taxes.finalGeneralTax }] }, "generalTax", "一般增值稅", "money")}</td>
     <td><div class="table-action"><button class="text-button" data-action="remove-land" data-land-id="${land.id}" type="button">刪除</button></div></td>
   </tr>`; }).join("");

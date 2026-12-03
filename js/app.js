@@ -11,8 +11,8 @@ import { createHouse, ensureOwner, hasEffectiveHouseData, houseLabel, ownerName 
 import { orderLandsByDocuments, sortDocumentsByLand } from "./document-order.js";
 import { normalizeCity } from "./land-value-normalization.js";
 import { lookupZoningRecords } from "./zoning-source.js";
-import { applyLandZoningResults, getFinalTransferTaxes, isPublicFacilityLand, setManualLandZoning } from "./land-zoning.js";
-import { fillMissingVatExcelCpi, readVatExcel } from "./vat-excel-import.js";
+import { applyLandZoningResults, getFinalTransferTaxes, setManualLandZoning, setTaxExemptionStatus } from "./land-zoning.js";
+import { fillMissingVatExcelCpi, readVatExcel, validateVatExcelReadyForCalculation } from "./vat-excel-import.js";
 import { loadCpiWorkbook } from "./cpi-lookup.js";
 import { loadDefaultCpiSource } from "./cpi-source.js";
 import { calculateLandValueIncrementTaxes } from "./land-value-increment-tax.js";
@@ -32,7 +32,7 @@ const elements = {
   reportPreview: $("#reportPreview"), a4PreviewViewport: $("#a4PreviewViewport"),
   reportOverflowWarning: $("#reportOverflowWarning"), dynamicPrintPage: $("#dynamicPrintPage")
 };
-elements.excelFile = $("#vatExcelFile"); elements.excelUploadZone = $("#excelUploadZone"); elements.excelImportStatus = $("#excelImportStatus");
+elements.excelFile = $("#vatExcelFile"); elements.excelUploadZone = $("#excelUploadZone"); elements.excelImportStatus = $("#excelImportStatus"); elements.excelFallbackCity = $("#vatExcelFallbackCity");
 
 const numericFields = new Set(["area", "announcedValue", "shareNumerator", "shareDenominator"]);
 const parseNumber = parseFormattedNumber;
@@ -56,6 +56,7 @@ export function serializeLandTaxCase() {
 
 export function restoreLandTaxCase(snapshot) {
   const restored = structuredClone(snapshot);
+  restored.lands = (restored.lands ?? []).map((land) => setTaxExemptionStatus(land, land.taxExemptionStatus));
   const restoredNoteTextSize = ["small", "medium", "large"].includes(restored.displayOptions?.noteTextSize) ? restored.displayOptions.noteTextSize : "medium";
   Object.assign(state, restored, {
     files: [],
@@ -180,14 +181,13 @@ function recalculateLand(land, row = null) {
 }
 
 function syncLandTaxDisplay(land) {
-  const exempt = isPublicFacilityLand(land);
   document.querySelectorAll(`[data-land-id="${land.id}"][data-transfer-row]`).forEach((row, index) => {
     const taxes = getFinalTransferTaxes(land, land.previousTransfers?.[index]);
     const selfUseInput = row.querySelector('[data-transfer="selfUseTax"]');
     const generalInput = row.querySelector('[data-transfer="generalTax"]');
     if (selfUseInput) selfUseInput.value = formatMoney(taxes.finalSelfUseTax);
     if (generalInput) generalInput.value = formatMoney(taxes.finalGeneralTax);
-    row.querySelectorAll(".public-facility-tax-hint").forEach((hint) => { hint.hidden = !exempt; });
+    row.querySelectorAll(".public-facility-tax-hint").forEach((hint) => { hint.hidden = !taxes.exempt; });
   });
 }
 
@@ -286,18 +286,25 @@ async function importVatExcel(file) {
   if (!file || !/\.(?:xls|xlsx)$/i.test(file.name)) { elements.excelImportStatus.textContent = "請選擇 Excel (.xls / .xlsx) 檔案。"; return; }
   elements.excelImportStatus.textContent = "讀取中…";
   try {
-    const imported = await readVatExcel(file);
+    const imported = await readVatExcel(file, { fallbackCity: elements.excelFallbackCity.value });
     const cpi = await loadDefaultCpiSource({ parseWorkbook: loadCpiWorkbook }).then((result) => result.data).catch(() => null);
     if (cpi) fillMissingVatExcelCpi(imported.lands, cpi);
-    for (const owner of imported.owners) ensureOwner(state, owner.name);
+    validateVatExcelReadyForCalculation(imported);
     const calculationDate = new Date().toLocaleDateString("en-CA");
-    for (const parsed of imported.lands) {
-      const owner = ensureOwner(state, parsed.owner);
-      let land = createEmptyLand({ ...parsed, ownerId: owner?.id ?? null, owner: owner?.name ?? "", sourceFileId: null });
+    const stagedLands = imported.lands.map((parsed) => {
+      const land = createEmptyLand({ ...parsed, ownerId: null, owner: parsed.owner ?? "", sourceFileId: null });
       land.previousTransfers = calculateLandValueIncrementTaxes(land, calculationDate);
       land.previousTransfers.forEach((transfer) => { transfer.currentValue = calculateTransferCurrentValue(land, transfer); });
-      land.currentValue = calculateLandCurrentValue(land); state.lands.push(land);
+      land.currentValue = calculateLandCurrentValue(land);
+      return land;
+    });
+    for (const owner of imported.owners) ensureOwner(state, owner.name);
+    for (const land of stagedLands) {
+      const owner = ensureOwner(state, land.owner);
+      land.ownerId = owner?.id ?? null;
+      land.owner = owner?.name ?? "";
     }
+    state.lands.push(...stagedLands);
     refresh();
     if (state.displayOptions.showLandZoning) await lookupLandZoning();
     const warning = imported.warnings.length ? `；${imported.warnings.join(" ")}` : "";
@@ -411,6 +418,10 @@ elements.landRows.addEventListener("input", (event) => {
     land[field] = numericFields.has(field) ? parseNumber(event.target.value) : (field === "houseId" ? event.target.value || null : event.target.value);
     if (field === "zoning") {
       setManualLandZoning(land, event.target.value);
+      syncLandTaxDisplay(land);
+    }
+    if (field === "taxExemptionStatus") {
+      setTaxExemptionStatus(land, event.target.value);
       syncLandTaxDisplay(land);
     }
     if (["district", "section", "subsection", "landNumber"].includes(field) && state.displayOptions.showLandZoning && !land.zoningManual) {
