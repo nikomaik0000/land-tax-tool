@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calculateTaxSummaryByOwner, calculateTransferTaxTotals } from "./calculations.js";
-import { renderA4Report } from "./a4-report-renderer.js";
+import { getReportRowCount, renderA4Report } from "./a4-report-renderer.js";
+import { buildCaseFile, parseCaseFile } from "./case-file.js";
 import { mainTransferValues } from "./excel-export.js";
-import { getFinalTransferTaxes, isPublicFacilityLand, setTaxExemptionStatus } from "./land-zoning.js";
+import { applyTaxExemptionStatusToGroups, getFinalTransferTaxes, groupLandsForTaxExemption, isPublicFacilityLand, setTaxExemptionStatus, taxExemptionLandKey } from "./land-zoning.js";
 import { calculateLandValueIncrementTaxes } from "./land-value-increment-tax.js";
 import { createDefaultReportConfiguration } from "./report-settings.js";
 
@@ -68,8 +69,190 @@ test("short A4 zoning display does not change an explicit exemption", () => {
   const target = setTaxExemptionStatus(land("道路用地(公共設施用地)"), "exempt");
   const html = renderA4Report({ caseName: "test", lands: [target], owners: [{ id: "owner", name: "甲" }], houses: [], caseCurrentValue: 0, ...configuration }).html;
   assert.match(html, /使用分區：道路用地/);
+  assert.doesNotMatch(html, /道路用地／免課增值稅/);
   assert.doesNotMatch(html, /使用分區：道路用地\(公共設施用地\)/);
-  assert.equal((html.match(/class="report-money">0<\/td>/g) ?? []).length >= 4, true);
+  assert.equal((html.match(/report-tax-exempt/g) ?? []).length, 1);
+  assert.match(html, /colspan="2" rowspan="2">免課增值稅<\/td>/);
+});
+
+test("batch exemption groups by complete land identity and keeps other sections isolated", () => {
+  const location = { city: "臺北市", district: "大同區", section: "玉泉段", subsection: "二小段" };
+  const lands = [
+    { id: "535-a", ...location, landNumber: "535", ownerId: "a", taxExemptionStatus: "pending" },
+    { id: "535-b", ...location, landNumber: "535", ownerId: "b", taxExemptionStatus: "pending" },
+    { id: "535-1-a", ...location, landNumber: "535-1", ownerId: "a", taxExemptionStatus: "pending" },
+    { id: "535-1-b", ...location, landNumber: "535-1", ownerId: "b", taxExemptionStatus: "pending" },
+    { id: "536-a", ...location, landNumber: "536", ownerId: "a", taxExemptionStatus: "pending" },
+    { id: "536-1-a", ...location, landNumber: "536-1", ownerId: "a", taxExemptionStatus: "pending" },
+    { id: "other-section", ...location, section: "蓬萊段", landNumber: "535-1", ownerId: "c", taxExemptionStatus: "pending" },
+    { id: "other-subsection", ...location, subsection: "三小段", landNumber: "535-1", ownerId: "d", taxExemptionStatus: "pending" },
+    { id: "other-city", ...location, city: "新北市", landNumber: "535-1", ownerId: "e", taxExemptionStatus: "pending" }
+  ];
+  const grouped = groupLandsForTaxExemption(lands);
+  assert.equal(grouped.groups.length, 7);
+  assert.equal(grouped.groups.find((group) => group.key === taxExemptionLandKey(lands[0])).landCount, 2);
+
+  const result = applyTaxExemptionStatusToGroups(lands, [taxExemptionLandKey(lands[2]), taxExemptionLandKey(lands[5])], "exempt");
+  assert.deepEqual([result.groupCount, result.landCount], [2, 3]);
+  assert.deepEqual(lands.map((item) => item.taxExemptionStatus), ["pending", "pending", "exempt", "exempt", "pending", "exempt", "pending", "pending", "pending"]);
+
+  setTaxExemptionStatus(lands[2], "taxable");
+  assert.deepEqual([lands[2].taxExemptionStatus, lands[3].taxExemptionStatus], ["taxable", "exempt"]);
+});
+
+test("batch exemption results survive case-file save and reload", () => {
+  const data = { lands: [{ id: "535-1-a", taxExemptionStatus: "exempt" }, { id: "536-1-a", taxExemptionStatus: "exempt" }, { id: "535-a", taxExemptionStatus: "taxable" }] };
+  const restored = parseCaseFile(JSON.stringify(buildCaseFile("land-tax", data)), "land-tax").data;
+  assert.deepEqual(restored.lands.map((item) => item.taxExemptionStatus), ["exempt", "exempt", "taxable"]);
+});
+
+test("A4 exemption tax cell works in zoning row, zoning column, and without zoning", () => {
+  const configuration = createDefaultReportConfiguration();
+  const target = setTaxExemptionStatus(land("道路用地(公共設施用地)"), "exempt");
+  const base = { caseName: "test", lands: [target], owners: [{ id: "owner", name: "甲" }], houses: [], caseCurrentValue: 0, ...configuration };
+
+  const rowHtml = renderA4Report({ ...base, displayOptions: { ...base.displayOptions, showLandZoning: true, zoningPrintLayout: "row", zoningTextMode: "short" } }).html;
+  assert.equal(getReportRowCount([target], true, "row"), 3);
+  assert.match(rowHtml, /report-zoning-row/);
+  assert.match(rowHtml, /使用分區：道路用地/);
+  assert.match(rowHtml, /report-tax-exempt[^>]*colspan="2" rowspan="2">免課增值稅/);
+  assert.doesNotMatch(rowHtml, /道路用地／免課增值稅/);
+
+  const columnHtml = renderA4Report({ ...base, displayOptions: { ...base.displayOptions, showLandZoning: true, zoningPrintLayout: "column", zoningTextMode: "full" } }).html;
+  assert.equal(getReportRowCount([target], true, "column"), 2);
+  assert.match(columnHtml, /report-zoning-column" rowspan="2">道路用地\(公共設施用地\)<\/td>/);
+  assert.match(columnHtml, /report-tax-exempt[^>]*rowspan="2">免課增值稅/);
+
+  const hiddenZoningHtml = renderA4Report({ ...base, displayOptions: { ...base.displayOptions, showLandZoning: false } }).html;
+  assert.equal(getReportRowCount([target], false, "row"), 2);
+  assert.match(hiddenZoningHtml, /report-tax-exempt[^>]*rowspan="2">免課增值稅/);
+  assert.doesNotMatch(hiddenZoningHtml, /report-zoning|免稅註記/);
+
+  setTaxExemptionStatus(target, "taxable");
+  const taxableHtml = renderA4Report({ ...base, lands: [target], displayOptions: { ...base.displayOptions, showLandZoning: false } }).html;
+  assert.doesNotMatch(taxableHtml, /免課增值稅|report-tax-exempt/);
+  assert.match(taxableHtml, /class="report-money">110<\/td>/);
+  assert.match(taxableHtml, /class="report-money">310<\/td>/);
+});
+
+test("A4 distinguishes exempt, genuine zero, and invalid tax results", () => {
+  const configuration = createDefaultReportConfiguration();
+  configuration.displayOptions.showLandZoning = false;
+  const target = setTaxExemptionStatus(land("道路用地"), "exempt");
+  target.previousTransfers[1].taxCalculation = { valid: false, missingLabels: ["前次移轉現值"] };
+  const base = { caseName: "test", owners: [{ id: "owner", name: "甲" }], houses: [], caseCurrentValue: 0, ...configuration };
+  const mixedHtml = renderA4Report({ ...base, lands: [target] }).html;
+  assert.equal((mixedHtml.match(/report-tax-exempt/g) ?? []).length, 1);
+  assert.equal((mixedHtml.match(/report-tax-pending/g) ?? []).length, 1);
+  assert.match(mixedHtml, /report-tax-pending[^>]*colspan="2">資料待補<\/td>/);
+  assert.doesNotMatch(mixedHtml, /前次移轉現值/);
+
+  const zeroLand = land("");
+  zeroLand.taxExemptionStatus = "taxable";
+  zeroLand.previousTransfers = [{ date: "113年12月", calculatedSelfUseTax: 0, calculatedGeneralTax: 0 }];
+  const zeroHtml = renderA4Report({ ...base, lands: [zeroLand] }).html;
+  assert.equal((zeroHtml.match(/class="report-money">0<\/td>/g) ?? []).length >= 2, true);
+  assert.doesNotMatch(zeroHtml, /資料待補|免課增值稅/);
+});
+
+test("A4 resolves complete tiny-share confirmations to zero without clearing diagnostics", () => {
+  const configuration = createDefaultReportConfiguration();
+  configuration.displayOptions.showLandZoning = false;
+  const tinyLand = ({ id, landNumber, ownerId, dates }) => {
+    const target = {
+      id, city: "臺北市", district: "大同區", section: "匿名段", subsection: "一小段",
+      landNumber, ownerId, area: 2, announcedValue: 449000, taxExemptionStatus: "exempt",
+      previousTransfers: dates.map((date) => ({
+        date, previousValue: 86000, priceIndex: 199.7, shareNumerator: 556, shareDenominator: 700000
+      }))
+    };
+    target.previousTransfers = calculateLandValueIncrementTaxes(target, "2026-12-04");
+    return target;
+  };
+  const lands = [
+    tinyLand({ id: "535-1-a", landNumber: "535-1", ownerId: "owner-a", dates: ["73.2", "104.3"] }),
+    tinyLand({ id: "535-1-b", landNumber: "535-1", ownerId: "owner-b", dates: ["73.2"] }),
+    tinyLand({ id: "536-1-b", landNumber: "536-1", ownerId: "owner-b", dates: ["73.2", "104.3"] })
+  ];
+  const originalDiagnostics = lands.flatMap((item) => item.previousTransfers).map((transfer) => structuredClone(transfer.taxCalculation));
+  for (const [index, transfer] of lands.flatMap((item) => item.previousTransfers).entries()) {
+    assert.equal(transfer.taxCalculation.valid, false);
+    assert.equal(transfer.taxCalculation.confirmationRequired, true);
+    assert.equal(transfer.taxCalculation.missingFields.length, 0);
+    assert.equal(transfer.taxCalculation.fullTransferArea > 0, true);
+    assert.equal(transfer.taxCalculation.taxableTransferArea, 0);
+    const landItem = lands.find((item) => item.previousTransfers.includes(transfer));
+    const taxes = getFinalTransferTaxes(landItem, transfer);
+    assert.equal(taxes.calculationValid, false);
+    assert.equal(taxes.finalTaxResolved, true);
+    assert.equal(taxes.taxableAreaTooSmall, true);
+    assert.deepEqual([taxes.finalSelfUseTax, taxes.finalGeneralTax], [0, 0]);
+    assert.deepEqual(transfer.taxCalculation, originalDiagnostics[index]);
+  }
+
+  const html = renderA4Report({
+    caseName: "test", lands,
+    owners: [{ id: "owner-a", name: "甲" }, { id: "owner-b", name: "乙" }],
+    houses: [], caseCurrentValue: 0, ...configuration
+  }).html;
+  assert.equal((html.match(/report-land-group report-land-group-merged/g) ?? []).length, 3);
+  assert.equal((html.match(/report-tax-exempt/g) ?? []).length, 3);
+  assert.equal((html.match(/report-tax-exempt[^>]*rowspan="2"/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /report-tax-pending|資料待補|計稅面積過小/);
+  assert.deepEqual(calculateTransferTaxTotals(lands), { selfUseTax: 0, generalTax: 0 });
+  assert.deepEqual(calculateTaxSummaryByOwner({ lands, owners: [{ id: "owner-a", name: "甲" }, { id: "owner-b", name: "乙" }], houses: [] })
+    .map(({ ownerId, selfUseTax, generalTax }) => ({ ownerId, selfUseTax, generalTax })), [
+    { ownerId: "owner-a", selfUseTax: 0, generalTax: 0 },
+    { ownerId: "owner-b", selfUseTax: 0, generalTax: 0 }
+  ]);
+
+  for (const item of lands) item.taxExemptionStatus = "taxable";
+  const taxableHtml = renderA4Report({
+    caseName: "test", lands,
+    owners: [{ id: "owner-a", name: "甲" }, { id: "owner-b", name: "乙" }],
+    houses: [], caseCurrentValue: 0, ...configuration
+  }).html;
+  assert.equal((taxableHtml.match(/class="report-money">0<\/td>/g) ?? []).length >= 10, true);
+  assert.doesNotMatch(taxableHtml, /report-tax-exempt|免課增值稅|report-tax-pending|資料待補|計稅面積過小/);
+  assert.deepEqual(lands.flatMap((item) => item.previousTransfers).map((transfer) => transfer.taxCalculation), originalDiagnostics);
+});
+
+test("A4 never merges exemption cells across owners", () => {
+  const configuration = createDefaultReportConfiguration();
+  configuration.displayOptions.showLandZoning = false;
+  const first = setTaxExemptionStatus({ ...land("道路用地"), id: "first", ownerId: "owner-a" }, "exempt");
+  const second = setTaxExemptionStatus({ ...land("道路用地"), id: "second", ownerId: "owner-b" }, "exempt");
+  const html = renderA4Report({
+    caseName: "test", lands: [first, second], owners: [{ id: "owner-a", name: "甲" }, { id: "owner-b", name: "乙" }], houses: [], caseCurrentValue: 0, ...configuration
+  }).html;
+  assert.equal((html.match(/report-land-group report-land-group-merged/g) ?? []).length, 2);
+  assert.equal((html.match(/report-tax-exempt[^>]*rowspan="2"/g) ?? []).length, 2);
+});
+
+test("A4 repeats shared cells for oversized land groups so page splits keep tax labels and borders", () => {
+  const configuration = createDefaultReportConfiguration();
+  configuration.displayOptions.showLandZoning = true;
+  configuration.displayOptions.zoningPrintLayout = "column";
+  const target = setTaxExemptionStatus(land("道路用地"), "exempt");
+  target.previousTransfers = Array.from({ length: 7 }, (_, index) => ({ ...transfers[index % transfers.length], date: `11${index}年1月` }));
+  const html = renderA4Report({ caseName: "test", lands: [target], owners: [{ id: "owner", name: "甲" }], houses: [], caseCurrentValue: 0, ...configuration }).html;
+  assert.match(html, /report-land-group-repeated/);
+  assert.equal((html.match(/report-tax-exempt/g) ?? []).length, 7);
+  assert.equal((html.match(/report-zoning-column/g) ?? []).length, 7);
+  assert.doesNotMatch(html, /report-tax-exempt[^>]*rowspan=/);
+  assert.doesNotMatch(html, /report-zoning-column[^>]*rowspan=/);
+});
+
+test("A4 exemption and pending labels use the remaining tax column when self-use tax is hidden", () => {
+  const configuration = createDefaultReportConfiguration();
+  configuration.displayOptions.showSelfUseTax = false;
+  const target = setTaxExemptionStatus(land("道路用地"), "exempt");
+  const base = { caseName: "test", lands: [target], owners: [{ id: "owner", name: "甲" }], houses: [], caseCurrentValue: 0, ...configuration };
+  const exemptHtml = renderA4Report(base).html;
+  assert.match(exemptHtml, /report-tax-exempt[^>]*colspan="1" rowspan="2">免課增值稅/);
+  target.previousTransfers[0].taxCalculation = { valid: false };
+  const pendingHtml = renderA4Report(base).html;
+  assert.match(pendingHtml, /report-tax-pending[^>]*colspan="1">資料待補/);
 });
 
 function calculatedLand({ id, landNumber, area, ownerId, transfer, exempt = false }) {

@@ -123,6 +123,18 @@ select:focus { border-color: #555555; }
 .file-status.is-error { color: var(--ui-text); font-weight: 500; }
 .icon-button { border: 0; background: transparent; color: var(--ui-text); cursor: pointer; font-size: 16px; }
 .empty-state { padding: 24px 0; color: var(--ui-text-secondary); font-size: 13px; }
+.batch-tax-exemption { margin: 20px 0 22px; padding: 18px 20px; border: 1px solid var(--ui-border); border-radius: 8px; background: var(--ui-surface); }
+.batch-tax-exemption-heading h3 { margin: 0; color: var(--ui-text); font-size: 14px; font-weight: 600; }
+.batch-tax-exemption-heading p { margin: 6px 0 0; color: var(--ui-text-secondary); font-size: 11px; line-height: 1.6; }
+.batch-tax-exemption-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 16px; margin-top: 16px; }
+.batch-tax-exemption-option { display: flex; min-width: 0; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--ui-border); border-radius: 6px; background: #ffffff; color: var(--ui-text); font-size: 12px; line-height: 1.5; }
+.batch-tax-exemption-option input { flex: 0 0 auto; width: 16px; height: 16px; margin: 1px 0 0; }
+.batch-tax-exemption-option-text { min-width: 0; overflow-wrap: anywhere; }
+.batch-tax-exemption-option small { display: block; color: var(--ui-text-secondary); font-size: 10px; }
+.batch-tax-exemption-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; margin-top: 16px; }
+.batch-tax-exemption-actions label { display: grid; gap: 6px; color: var(--ui-text-secondary); font-size: 11px; }
+.batch-tax-exemption-actions select { min-width: 140px; height: 40px; padding: 0 10px; border: 1px solid var(--ui-border); border-radius: 6px; background: #ffffff; color: var(--ui-text); }
+.batch-tax-exemption-impact { margin: 12px 0 0; color: var(--ui-text-secondary); font-size: 11px; line-height: 1.6; }
 .table-scroll { overflow-x: auto; padding-bottom: 10px; scrollbar-width: thin; scrollbar-color: #bdbdbd transparent; }
 .table-scroll::-webkit-scrollbar { height: 7px; }
 .table-scroll::-webkit-scrollbar-track { background: transparent; }

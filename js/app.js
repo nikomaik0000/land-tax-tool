@@ -4,14 +4,14 @@ import { parseLandTaxPdfDetailed } from "./pdf-parser.js?v=20260903-5";
 import { renderFiles, renderLandTable } from "./report-renderer.js?v=20260903-4";
 import { formatArea, formatLandNumber, formatMoney, parseFormattedNumber } from "./formatters.js?v=20260819-25";
 import { calculateCaseCurrentValue, calculateGiftTax, calculateHouseCurrentValue, calculateHouseOwnerDeedTax, calculateLandCurrentValue, calculateTransferCurrentValue, calculateTotalDeedTax, calculateTotalHouseCurrentValue, calculateTotalLandCurrentValue, calculateTransferTaxTotals } from "./calculations.js?v=20260903-2";
-import { renderA4Report } from "./a4-report-renderer.js?v=20261112-2";
+import { renderA4Report } from "./a4-report-renderer.js?v=20261204-1";
 import { exportExcel } from "./excel-export.js?v=20261005-1";
 import { createReportSettings } from "./report-settings.js?v=20261111-2";
 import { createHouse, ensureOwner, hasEffectiveHouseData, houseLabel, ownerName } from "./relationships.js";
 import { orderLandsByDocuments, sortDocumentsByLand } from "./document-order.js";
 import { normalizeCity } from "./land-value-normalization.js";
 import { lookupZoningRecords } from "./zoning-source.js";
-import { applyLandZoningResults, getFinalTransferTaxes, setManualLandZoning, setTaxExemptionStatus } from "./land-zoning.js";
+import { applyLandZoningResults, applyTaxExemptionStatusToGroups, getFinalTransferTaxes, groupLandsForTaxExemption, setManualLandZoning, setTaxExemptionStatus } from "./land-zoning.js";
 import { fillMissingVatExcelCpi, readVatExcel, validateVatExcelReadyForCalculation } from "./vat-excel-import.js";
 import { loadCpiWorkbook } from "./cpi-lookup.js";
 import { loadDefaultCpiSource } from "./cpi-source.js";
@@ -26,6 +26,8 @@ const elements = {
   pdfFiles: $("#pdfFiles"), uploadZone: $("#uploadZone"),
   fileList: $("#fileList"), reparseFiles: $("#reparseFiles"), sortFilesByLand: $("#sortFilesByLand"), addLand: $("#addLand"),
   landRows: $("#landRows"), tableWrap: $("#tableWrap"), tableEmpty: $("#tableEmpty"),
+  batchTaxExemption: $("#batchTaxExemption"), batchTaxExemptionGroups: $("#batchTaxExemptionGroups"), batchTaxExemptionStatus: $("#batchTaxExemptionStatus"),
+  applyBatchTaxExemption: $("#applyBatchTaxExemption"), batchTaxExemptionImpact: $("#batchTaxExemptionImpact"),
   totalLandCurrentValue: $("#totalLandCurrentValue"), summaryHouseCurrentValue: $("#summaryHouseCurrentValue"),
   caseCurrentValue: $("#caseCurrentValue"), deedTax: $("#deedTax"),
   reportSettings: $("#reportSettings"), saveCase: $("#saveCase"), importCase: $("#importCase"), downloadExcel: $("#downloadExcel"), printReport: $("#printReport"), clearPageState: $("#clearPageState"), a4Sheet: $("#a4Sheet"),
@@ -42,11 +44,38 @@ let clearingPageState = false;
 let restoredManualLandPrefix = [];
 let zoningLookupTimer;
 let zoningLookupGeneration = 0;
+const selectedTaxExemptionGroups = new Set();
+const exemptionStatusLabels = Object.freeze({ pending: "待確認", exempt: "確認免稅", taxable: "確認不免稅", mixed: "多種狀態" });
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
 
 function savePageState() {
   if (clearingPageState) return;
   const { files, ...snapshot } = state;
   saveSessionState(LAND_TAX_STORAGE_KEY, snapshot);
+}
+
+function updateBatchTaxExemptionImpact(groups = groupLandsForTaxExemption(state.lands).groups) {
+  const selected = groups.filter((group) => selectedTaxExemptionGroups.has(group.key));
+  elements.applyBatchTaxExemption.disabled = selected.length === 0;
+  if (!selected.length) {
+    elements.batchTaxExemptionImpact.textContent = "請先勾選地號。";
+    return;
+  }
+  const count = selected.reduce((sum, group) => sum + group.landCount, 0);
+  const status = exemptionStatusLabels[elements.batchTaxExemptionStatus.value] ?? exemptionStatusLabels.pending;
+  elements.batchTaxExemptionImpact.textContent = `將「${status}」套用至：${selected.map((group) => group.label).join("、")}；共影響 ${count} 筆土地資料。`;
+}
+
+function renderBatchTaxExemption() {
+  const { groups, incompleteCount } = groupLandsForTaxExemption(state.lands);
+  const validKeys = new Set(groups.map((group) => group.key));
+  for (const key of selectedTaxExemptionGroups) if (!validKeys.has(key)) selectedTaxExemptionGroups.delete(key);
+  elements.batchTaxExemption.hidden = state.lands.length === 0;
+  elements.batchTaxExemptionGroups.innerHTML = groups.length
+    ? groups.map((group) => `<label class="batch-tax-exemption-option"><input type="checkbox" data-batch-tax-exemption-key="${escapeHtml(group.key)}"${selectedTaxExemptionGroups.has(group.key) ? " checked" : ""}><span class="batch-tax-exemption-option-text">${escapeHtml(group.label)}<small>${group.landCount} 筆土地資料／目前：${escapeHtml(exemptionStatusLabels[group.status] ?? exemptionStatusLabels.pending)}</small></span></label>`).join("")
+    : '<p class="batch-tax-exemption-impact">尚無完整土地識別可供批次設定，請逐筆設定。</p>';
+  if (incompleteCount) elements.batchTaxExemptionGroups.insertAdjacentHTML("beforeend", `<p class="batch-tax-exemption-impact">另有 ${incompleteCount} 筆土地的縣市、行政區、段、小段或地號不完整，未列入批次選項。</p>`);
+  updateBatchTaxExemptionImpact(groups);
 }
 
 export function serializeLandTaxCase() {
@@ -196,6 +225,7 @@ function refresh() {
   renderHouses();
   renderFiles(elements.fileList);
   renderLandTable(elements.landRows, elements.tableWrap, elements.tableEmpty);
+  renderBatchTaxExemption();
   document.querySelectorAll("[data-zoning-column]").forEach((element) => { element.hidden = !state.displayOptions.showLandZoning; });
   elements.reparseFiles.disabled = state.files.length === 0;
   elements.sortFilesByLand.disabled = state.files.length < 2;
@@ -423,11 +453,13 @@ elements.landRows.addEventListener("input", (event) => {
     if (field === "taxExemptionStatus") {
       setTaxExemptionStatus(land, event.target.value);
       syncLandTaxDisplay(land);
+      renderBatchTaxExemption();
     }
     if (["district", "section", "subsection", "landNumber"].includes(field) && state.displayOptions.showLandZoning && !land.zoningManual) {
       land.zoningStatus = "stale";
       scheduleLandZoningLookup();
     }
+    if (["district", "section", "subsection", "landNumber"].includes(field)) renderBatchTaxExemption();
     if (field === "ownerId") land.owner = ownerName(state, land.ownerId);
     if (landCalculationFields.has(field)) recalculateLand(land, row);
     else { renderRelationshipWarnings(); recalculateSummary(); }
@@ -464,6 +496,25 @@ elements.landRows.addEventListener("click", (event) => {
   if (!land) return;
   if (action === "remove-land") state.lands = state.lands.filter((item) => item.id !== land.id);
   refresh();
+});
+
+elements.batchTaxExemptionGroups.addEventListener("change", (event) => {
+  const key = event.target.dataset.batchTaxExemptionKey;
+  if (!key) return;
+  if (event.target.checked) selectedTaxExemptionGroups.add(key);
+  else selectedTaxExemptionGroups.delete(key);
+  updateBatchTaxExemptionImpact();
+});
+
+elements.batchTaxExemptionStatus.addEventListener("change", () => updateBatchTaxExemptionImpact());
+
+elements.applyBatchTaxExemption.addEventListener("click", () => {
+  const result = applyTaxExemptionStatusToGroups(state.lands, selectedTaxExemptionGroups, elements.batchTaxExemptionStatus.value);
+  if (!result.landCount) return;
+  selectedTaxExemptionGroups.clear();
+  refresh();
+  elements.batchTaxExemptionImpact.textContent = `✓ 已將「${exemptionStatusLabels[result.status]}」套用至 ${result.labels.join("、")}；共 ${result.landCount} 筆土地資料。仍可在表格逐筆修改。`;
+  savePageState();
 });
 
 elements.caseName.addEventListener("input", () => { state.caseName = elements.caseName.value; renderPreview(); savePageState(); });

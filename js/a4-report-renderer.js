@@ -6,23 +6,40 @@ import { getTaxSummaryDisplayValue, getVisibleTaxSummaryItems } from "./tax-summ
 import { getVisibleNotices } from "./notices.js";
 import { formatZoningForPrint, getVisiblePrintColumns } from "./zoning-print.js";
 import { normalizeDistrict } from "./land-value-normalization.js";
-import { getFinalTransferTaxes } from "./land-zoning.js";
+import { getFinalTransferTaxes, normalizeTaxExemptionStatus } from "./land-zoning.js";
 import { noteHasContent, renderNoteDocument } from "./note-editor.js?v=20261112-1";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
 })[character]);
+const LAND_TAX_EXEMPTION_NOTE = "免課增值稅";
+const LAND_TAX_PENDING_NOTE = "資料待補";
+// Larger rowspan groups are not reliable when Chrome has to split a printed table across pages.
+// Repeat the shared cells for oversized groups so every printed page retains labels and borders.
+const MAX_SAFE_VERTICAL_MERGE_ROWS = 6;
+
+function landPrintNote(state, land) {
+  const zoning = formatZoningForPrint(land.zonings?.length ? land.zonings : land.zoning, state.displayOptions.zoningTextMode);
+  const exempt = normalizeTaxExemptionStatus(land.taxExemptionStatus) === "exempt";
+  return { zoning, exempt };
+}
 
 export function formatShareForPrint(numerator, denominator, sharePrintLayout = "single-line") {
   const first = Number(numerator) || 0; const second = Number(denominator) || 0;
+  const singleLineText = `${first} / ${second}`;
+  const compactClass = singleLineText.length > 11 ? " report-share-long" : "";
   return sharePrintLayout === "two-line"
     ? `<span class="report-share report-share-two-line"><span>${first} /</span><span>${second}</span></span>`
-    : `<span class="report-share report-share-single-line">${first} / ${second}</span>`;
+    : `<span class="report-share report-share-single-line${compactClass}">${singleLineText}</span>`;
 }
 
 export function getReportRowCount(lands, showLandZoning = false, zoningPrintLayout = "row") {
   return (Array.isArray(lands) ? lands : []).reduce(
-    (count, land) => count + Math.max(1, land.previousTransfers?.length ?? 0) + (showLandZoning && zoningPrintLayout === "row" && String(land.zoning ?? "").trim() ? 1 : 0),
+    (count, land) => {
+      const hasZoning = Boolean(String(land.zoning ?? "").trim()) || (Array.isArray(land.zonings) && land.zonings.some((value) => String(value ?? "").trim()));
+      const supplementRow = showLandZoning && zoningPrintLayout === "row" && hasZoning;
+      return count + Math.max(1, land.previousTransfers?.length ?? 0) + (supplementRow ? 1 : 0);
+    },
     0
   );
 }
@@ -50,34 +67,57 @@ function basicCells(state, land, rowSpan) {
     <td class="report-money"${span}>${formatMoney(land.announcedValue)}</td>`;
 }
 
-function transferCells(state, land, transfer, index, rowSpan) {
-  const showSelfUseTax = state.displayOptions.showSelfUseTax;
-  const zoningColumn = state.displayOptions.showLandZoning && state.displayOptions.zoningPrintLayout === "column";
-  const zoning = formatZoningForPrint(land.zonings?.length ? land.zonings : land.zoning, state.displayOptions.zoningTextMode);
-  const zoningCell = zoningColumn && index === 0 ? `<td class="report-zoning-column" rowspan="${rowSpan}">${escapeHtml(zoning)}</td>` : "";
-  if (!transfer) {
-    return `<td></td><td class="report-money"></td><td></td><td class="report-money"></td><td></td>${showSelfUseTax ? '<td class="report-money"></td>' : ""}<td class="report-money"></td>${zoningCell}`;
+function taxCells(state, taxes, { exempt, mergeExemption }, index, rowSpan) {
+  const taxColumnCount = state.displayOptions.showSelfUseTax ? 2 : 1;
+  if (!taxes.finalTaxResolved) {
+    return `<td class="report-tax-status report-tax-pending" colspan="${taxColumnCount}">${LAND_TAX_PENDING_NOTE}</td>`;
   }
-  const taxes = getFinalTransferTaxes(land, transfer);
-  return `<td class="report-share-cell">${formatShareForPrint(transfer.shareNumerator ?? land.shareNumerator, transfer.shareDenominator ?? land.shareDenominator, state.displayOptions.sharePrintLayout)}</td>
-    <td class="report-money report-current-value">${formatMoney(transfer.currentValue)}</td>
-    <td>${escapeHtml(transfer.date)}</td>
-    <td class="report-money">${formatMoney(transfer.previousValue)}</td>
-    <td>${escapeHtml(transfer.priceIndex || "")}</td>
-    ${showSelfUseTax ? `<td class="report-money">${formatMoney(taxes.finalSelfUseTax)}</td>` : ""}
-    <td class="report-money">${formatMoney(taxes.finalGeneralTax)}</td>
+  if (exempt) {
+    if (mergeExemption && index > 0) return "";
+    const span = mergeExemption ? ` rowspan="${rowSpan}"` : "";
+    return `<td class="report-tax-status report-tax-exempt" colspan="${taxColumnCount}"${span}>${LAND_TAX_EXEMPTION_NOTE}</td>`;
+  }
+  return `${state.displayOptions.showSelfUseTax ? `<td class="report-money">${formatMoney(taxes.finalSelfUseTax)}</td>` : ""}
+    <td class="report-money">${formatMoney(taxes.finalGeneralTax)}</td>`;
+}
+
+function transferCells(state, land, transfer, taxes, taxPresentation, index, rowSpan, mergeLandRows) {
+  const zoningColumn = state.displayOptions.showLandZoning && state.displayOptions.zoningPrintLayout === "column";
+  const printNote = landPrintNote(state, land);
+  const showZoningCell = zoningColumn && (mergeLandRows ? index === 0 : true);
+  const zoningSpan = mergeLandRows ? ` rowspan="${rowSpan}"` : "";
+  const zoningCell = showZoningCell ? `<td class="report-zoning-column"${zoningSpan}>${escapeHtml(printNote.zoning)}</td>` : "";
+  const transferDataCells = transfer
+    ? `<td class="report-share-cell">${formatShareForPrint(transfer.shareNumerator ?? land.shareNumerator, transfer.shareDenominator ?? land.shareDenominator, state.displayOptions.sharePrintLayout)}</td>
+      <td class="report-money report-current-value">${formatMoney(transfer.currentValue)}</td>
+      <td>${escapeHtml(transfer.date)}</td>
+      <td class="report-money">${formatMoney(transfer.previousValue)}</td>
+      <td>${escapeHtml(transfer.priceIndex || "")}</td>`
+    : `<td></td><td class="report-money"></td><td></td><td class="report-money"></td><td></td>`;
+  return `${transferDataCells}
+    ${taxCells(state, taxes, taxPresentation, index, rowSpan)}
     ${zoningCell}`;
 }
 
 function singleLandRows(state, land) {
     const transfers = land.previousTransfers.length ? land.previousTransfers : [null];
+    const mergeLandRows = transfers.length <= MAX_SAFE_VERTICAL_MERGE_ROWS;
+    const taxResults = transfers.map((transfer) => transfer
+      ? getFinalTransferTaxes(land, transfer)
+      : { calculationValid: false, finalTaxResolved: false, finalSelfUseTax: null, finalGeneralTax: null });
+    const exempt = normalizeTaxExemptionStatus(land.taxExemptionStatus) === "exempt";
+    const mergeExemption = exempt && mergeLandRows && transfers.every((transfer, index) => Boolean(transfer) && taxResults[index].finalTaxResolved);
+    const taxPresentation = { exempt, mergeExemption };
     const rows = transfers.map((transfer, index) => `<tr>
-      ${index === 0 ? basicCells(state, land, transfers.length) : ""}
-      ${transferCells(state, land, transfer, index, transfers.length)}
+      ${mergeLandRows ? (index === 0 ? basicCells(state, land, transfers.length) : "") : basicCells(state, land, 1)}
+      ${transferCells(state, land, transfer, taxResults[index], taxPresentation, index, transfers.length, mergeLandRows)}
     </tr>`).join("");
-    const zoning = state.displayOptions.showLandZoning ? formatZoningForPrint(land.zonings?.length ? land.zonings : land.zoning, state.displayOptions.zoningTextMode) : "";
+    const printNote = landPrintNote(state, land);
     const columnCount = getVisiblePrintColumns(state.displayOptions).length;
-    return rows + (zoning && state.displayOptions.zoningPrintLayout !== "column" ? `<tr class="report-zoning-row"><td colspan="${columnCount}">使用分區：${escapeHtml(zoning)}</td></tr>` : "");
+    const zoningRow = state.displayOptions.showLandZoning && state.displayOptions.zoningPrintLayout !== "column" && printNote.zoning
+      ? `<tr class="report-zoning-row"><td colspan="${columnCount}">使用分區：${escapeHtml(printNote.zoning)}</td></tr>` : "";
+    const classes = ["report-land-group", mergeLandRows ? "report-land-group-merged" : "report-land-group-repeated"].join(" ");
+    return `<tbody class="${classes}">${rows}${zoningRow}</tbody>`;
 }
 
 function houseRow(state, house) {
@@ -93,29 +133,29 @@ function houseRow(state, house) {
   </tr>`;
 }
 
-function mainTableRows(state, totals) {
+function mainTableSections(state, totals) {
   const renderedHouses = new Set(); let html = "";
   state.lands.forEach((land, index) => {
     html += singleLandRows(state, land);
     const houseId = land.houseId;
     const laterUse = houseId && state.lands.slice(index + 1).some((item) => item.houseId === houseId);
     const house = state.houses?.find((item) => item.id === houseId);
-    if (house && !laterUse && !renderedHouses.has(house.id)) { html += houseRow(state, house); renderedHouses.add(house.id); }
+    if (house && !laterUse && !renderedHouses.has(house.id)) { html += `<tbody class="report-house-group">${houseRow(state, house)}</tbody>`; renderedHouses.add(house.id); }
   });
-  for (const house of state.houses ?? []) if (!renderedHouses.has(house.id) && (String(house.address || "").trim() || Number(house.assessedValue) > 0)) html += houseRow(state, house);
+  for (const house of state.houses ?? []) if (!renderedHouses.has(house.id) && (String(house.address || "").trim() || Number(house.assessedValue) > 0)) html += `<tbody class="report-house-group">${houseRow(state, house)}</tbody>`;
   const columns = getVisiblePrintColumns(state.displayOptions);
   const currentIndex = columns.findIndex((column) => column.key === "current");
   const selfUseIndex = columns.findIndex((column) => column.key === "selfUseTax");
   const taxStart = selfUseIndex >= 0 ? selfUseIndex : columns.findIndex((column) => column.key === "generalTax");
   const trailing = columns.length - columns.findIndex((column) => column.key === "generalTax") - 1;
-  return `${html}<tr class="report-total-row">
+  return `${html}<tbody class="report-total-group"><tr class="report-total-row">
     <td colspan="${currentIndex}">合計</td>
     <td class="report-money">${formatMoney(state.caseCurrentValue)}</td>
     ${taxStart - currentIndex - 1 ? `<td colspan="${taxStart - currentIndex - 1}"></td>` : ""}
     ${state.displayOptions.showSelfUseTax ? `<td class="report-money">${formatMoney(totals.selfUseTax)}</td>` : ""}
     <td class="report-money">${formatMoney(totals.generalTax)}</td>
     ${trailing ? `<td colspan="${trailing}"></td>` : ""}
-  </tr>`;
+  </tr></tbody>`;
 }
 
 function taxSummaryItems(state, totals, giftResult) {
@@ -267,7 +307,7 @@ export function renderA4Report(state, { richNotes = false } = {}) {
       <thead><tr>
         ${columns.map((column) => `<th>${column.label}</th>`).join("")}
       </tr></thead>
-      <tbody>${mainTableRows(state, totals)}</tbody>
+      ${mainTableSections(state, totals)}
     </table>
 
     ${giftResult ? giftTaxDetail(giftResult, state.lands.length > 0) : ""}

@@ -8,7 +8,7 @@ test("share print layout defaults to single-line", () => {
 });
 
 test("single-line keeps Taipei and New Taipei shares on one explicit line", () => {
-  for (const [numerator, denominator] of [[112, 14400], [112, 72000], [91, 144000], [190, 144000], [367, 144000]]) {
+  for (const [numerator, denominator] of [[112, 14400], [112, 72000], [91, 144000], [190, 144000], [367, 144000], [2224, 350000], [4448, 700000]]) {
     const html = formatShareForPrint(numerator, denominator, "single-line");
     assert.match(html, /report-share-single-line/);
     assert.match(html, new RegExp(`${numerator} / ${denominator}`));
@@ -16,8 +16,14 @@ test("single-line keeps Taipei and New Taipei shares on one explicit line", () =
   }
 });
 
-test("two-line uses two explicit spans for every denominator size", () => {
-  for (const [numerator, denominator] of [[112, 14400], [112, 72000], [91, 144000], [190, 144000], [367, 144000], [1, 15]]) {
+test("single-line marks only long shares for compact print text", () => {
+  assert.doesNotMatch(formatShareForPrint(112, 14400), /report-share-long/);
+  assert.match(formatShareForPrint(2224, 350000), /report-share-single-line report-share-long/);
+  assert.match(formatShareForPrint(4448, 700000), /report-share-single-line report-share-long/);
+});
+
+test("two-line uses two explicit spans at the normal text size for every denominator size", () => {
+  for (const [numerator, denominator] of [[112, 14400], [112, 72000], [91, 144000], [190, 144000], [367, 144000], [2224, 350000], [4448, 700000], [1, 15]]) {
     assert.equal(
       formatShareForPrint(numerator, denominator, "two-line"),
       `<span class="report-share report-share-two-line"><span>${numerator} /</span><span>${denominator}</span></span>`

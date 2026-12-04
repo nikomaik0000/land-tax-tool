@@ -42,7 +42,7 @@ assert.deepEqual(calculateTransferTaxTotals([land]), { selfUseTax: 52025, genera
 const state = { caseName: "測試", lands: [{ ...land, id: "land", currentValue: calculateLandCurrentValue(land) }], owners: [], houses: [], house: {}, caseCurrentValue: 399957, totalLandCurrentValue: 399957, selectedClauses: [], customNotes: [], displayOptions: { showSelfUseTax: true, showLandZoning: false, zoningPrintLayout: "row", zoningTextMode: "full", printLandColumns: {}, showTaxSummary: false, taxSummaryItems: {} }, giftTax: { enabled: false } };
 const html = renderA4Report(state).html;
 assert.match(html, />1 \/ 15</);
-for (const numerator of [91, 190, 367]) assert.match(html, new RegExp(`report-share-single-line">${numerator} \\/ 144000<\\/span>`));
+for (const numerator of [91, 190, 367]) assert.match(html, new RegExp(`report-share-single-line(?: report-share-long)?">${numerator} \\/ 144000<\\/span>`));
 assert.equal((html.match(/report-current-value/g) ?? []).length, 4, "each transfer renders its own current value");
 const twoLineHtml = renderA4Report({ ...state, displayOptions: { ...state.displayOptions, sharePrintLayout: "two-line" } }).html;
 for (const numerator of [91, 190, 367]) assert.match(twoLineHtml, new RegExp(`<span>${numerator} \\/<\\/span><span>144000<\\/span>`));

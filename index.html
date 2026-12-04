@@ -7,8 +7,8 @@
   <link rel="icon" href="./icon/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="css/style.css?v=20261111-2">
-  <link rel="stylesheet" href="css/print.css?v=20261112-2">
+  <link rel="stylesheet" href="css/style.css?v=20261204-1">
+  <link rel="stylesheet" href="css/print.css?v=20261204-1">
 </head>
 <body class="land-tax-page">
   <main class="app-container">
@@ -85,6 +85,17 @@
         </div>
         <button id="addLand" class="btn btn-secondary" type="button">＋ 手動新增土地</button>
       </div>
+      <div id="batchTaxExemption" class="batch-tax-exemption" hidden>
+        <div class="batch-tax-exemption-heading">
+          <div><h3>批次免稅設定</h3><p>依縣市、行政區、段、小段及地號分組；同一地號的多位所有權人會一起套用。</p></div>
+        </div>
+        <div id="batchTaxExemptionGroups" class="batch-tax-exemption-groups" aria-label="可批次設定的土地"></div>
+        <div class="batch-tax-exemption-actions">
+          <label><span>批次套用</span><select id="batchTaxExemptionStatus"><option value="pending">待確認</option><option value="exempt">確認免稅</option><option value="taxable">確認不免稅</option></select></label>
+          <button id="applyBatchTaxExemption" class="btn btn-secondary" type="button" disabled>套用至勾選地號</button>
+        </div>
+        <p id="batchTaxExemptionImpact" class="batch-tax-exemption-impact" aria-live="polite">請先勾選地號。</p>
+      </div>
       <p id="tableEmpty" class="empty-state">尚無土地資料。請上傳 PDF，或手動新增一筆。</p>
       <div id="tableWrap" class="table-scroll" hidden>
         <table class="land-table">
@@ -142,6 +153,6 @@
   </main>
 
   <style id="dynamicPrintPage">@page { size: A4 landscape; margin: 10mm; }</style>
-  <script src="js/app.js?v=20261112-2" type="module"></script>
+  <script src="js/app.js?v=20261204-1" type="module"></script>
 </body>
 </html>
