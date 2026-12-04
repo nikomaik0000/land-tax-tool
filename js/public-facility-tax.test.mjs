@@ -4,6 +4,7 @@ import { calculateTaxSummaryByOwner, calculateTransferTaxTotals } from "./calcul
 import { renderA4Report } from "./a4-report-renderer.js";
 import { mainTransferValues } from "./excel-export.js";
 import { getFinalTransferTaxes, isPublicFacilityLand, setTaxExemptionStatus } from "./land-zoning.js";
+import { calculateLandValueIncrementTaxes } from "./land-value-increment-tax.js";
 import { createDefaultReportConfiguration } from "./report-settings.js";
 
 const transfers = [
@@ -69,4 +70,38 @@ test("short A4 zoning display does not change an explicit exemption", () => {
   assert.match(html, /使用分區：道路用地/);
   assert.doesNotMatch(html, /使用分區：道路用地\(公共設施用地\)/);
   assert.equal((html.match(/class="report-money">0<\/td>/g) ?? []).length >= 4, true);
+});
+
+function calculatedLand({ id, landNumber, area, ownerId, transfer, exempt = false }) {
+  const target = {
+    id, landNumber, area, announcedValue: 449000, ownerId, zoning: exempt ? "公共設施用地" : "",
+    taxExemptionStatus: exempt ? "exempt" : "taxable", previousTransfers: [transfer]
+  };
+  target.previousTransfers = calculateLandValueIncrementTaxes(target, "2026-12-04");
+  return target;
+}
+
+test("calculated tax, exemption, owner subtotals, and case totals stay reconciled", () => {
+  const lands = [
+    calculatedLand({ id: "535-a", landNumber: "535", area: 122, ownerId: "owner-a", transfer: { date: "73.2", previousValue: 86000, priceIndex: 199.7, shareNumerator: 556, shareDenominator: 100000 } }),
+    calculatedLand({ id: "535-b", landNumber: "535", area: 122, ownerId: "owner-b", transfer: { date: "104.3", previousValue: 369000, priceIndex: 120.9, shareNumerator: 556, shareDenominator: 100000 } }),
+    calculatedLand({ id: "536-a", landNumber: "536", area: 125, ownerId: "owner-a", transfer: { date: "73.2", previousValue: 86000, priceIndex: 199.7, shareNumerator: 556, shareDenominator: 100000 } }),
+    calculatedLand({ id: "536-b", landNumber: "536", area: 125, ownerId: "owner-b", transfer: { date: "104.3", previousValue: 369000, priceIndex: 120.9, shareNumerator: 556, shareDenominator: 100000 } }),
+    calculatedLand({ id: "535-1-exempt", landNumber: "535-1", area: 122, ownerId: "owner-a", exempt: true, transfer: { date: "73.2", previousValue: 86000, priceIndex: 199.7, shareNumerator: 556, shareDenominator: 100000 } }),
+    calculatedLand({ id: "536-1-exempt", landNumber: "536-1", area: 125, ownerId: "owner-b", exempt: true, transfer: { date: "73.2", previousValue: 86000, priceIndex: 199.7, shareNumerator: 556, shareDenominator: 100000 } })
+  ];
+
+  const exempt535 = lands[4].previousTransfers[0];
+  const exempt536 = lands[5].previousTransfers[0];
+  assert.deepEqual([exempt535.selfUseTax, exempt535.generalTax], [18854, 42012]);
+  assert.deepEqual([exempt536.selfUseTax, exempt536.generalTax], [19408, 43248]);
+  assert.deepEqual([getFinalTransferTaxes(lands[4], exempt535).finalSelfUseTax, getFinalTransferTaxes(lands[4], exempt535).finalGeneralTax], [0, 0]);
+  assert.deepEqual([getFinalTransferTaxes(lands[5], exempt536).finalSelfUseTax, getFinalTransferTaxes(lands[5], exempt536).finalGeneralTax], [0, 0]);
+
+  assert.deepEqual(calculateTransferTaxTotals(lands), { selfUseTax: 38660, generalTax: 86055 });
+  const groups = calculateTaxSummaryByOwner({ lands, owners: [{ id: "owner-a", name: "Owner A" }, { id: "owner-b", name: "Owner B" }], houses: [] });
+  assert.deepEqual(groups.map(({ ownerId, selfUseTax, generalTax }) => ({ ownerId, selfUseTax, generalTax })), [
+    { ownerId: "owner-a", selfUseTax: 38262, generalTax: 85260 },
+    { ownerId: "owner-b", selfUseTax: 398, generalTax: 795 }
+  ]);
 });

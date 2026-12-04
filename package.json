@@ -1,6 +1,6 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs js/land-value-increment-tax.test.mjs js/public-facility-tax.test.mjs"
   }
 }
