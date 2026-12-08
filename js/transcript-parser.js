@@ -86,6 +86,11 @@ export function detectTranscriptSection(value) {
   return Object.entries(SECTION_NAMES).find(([label]) => text.includes(normalizeText(label)))?.[1] ?? null;
 }
 
+function transcriptSectionLabel(value) {
+  const text = typeof value === "string" ? normalizeText(value) : normalizeText(value?.text);
+  return Object.keys(SECTION_NAMES).find((label) => text.includes(normalizeText(label))) ?? "";
+}
+
 function propertyHeader(row) {
   const text = normalizeRowText(row.text);
   const match = text.match(/^(.+?區)(.+?段)(?:([一二三四五六七八九十百]+)小段)?([0-9]+-[0-9]+)地號/);
@@ -510,4 +515,118 @@ export function transcriptResultToLands(result) {
 export async function parseTranscriptPdfToLands(file) {
   const result = await parseTranscriptPdf(file);
   return { lands: transcriptResultToLands(result), meta: result.meta, rawRecords: result.records };
+}
+
+function buildingNumberFromRows(rows) {
+  for (const row of rows) {
+    const matched = normalizeRowText(row.text).match(/([0-9]+-[0-9]+)建號/);
+    if (matched) return matched[1];
+  }
+  return "";
+}
+
+function buildingFieldValue(rows, label) {
+  const start = rows.findIndex((row) => row.normalizedText.startsWith(`${label}：`));
+  if (start < 0) return "";
+  const values = [valueAfter(rows[start].text, label)];
+  for (let index = start + 1; index < rows.length; index += 1) {
+    const text = rows[index].normalizedText;
+    if (/^[^：]{1,24}：/.test(text) || transcriptSectionLabel(rows[index])) break;
+    values.push(cleanValue(rows[index].text));
+  }
+  return cleanValue(values.filter(Boolean).join(""));
+}
+
+function explicitBuildingLocation(rows) {
+  for (const label of ["建物所在地", "建物坐落"]) {
+    const value = buildingFieldValue(rows, label);
+    if (value && /[縣市].+[區鄉鎮市]/.test(value)) return value;
+  }
+  for (const row of rows) {
+    const text = normalizeRowText(row.text);
+    const matched = text.match(/^(.+?[縣市].+?[區鄉鎮市])(?:.+?段)?[0-9]+-[0-9]+建號/);
+    if (matched) return cleanValue(matched[1]);
+  }
+  return "";
+}
+
+function combineBuildingAddress(location, doorplate) {
+  const place = compactValue(location); const address = compactValue(doorplate);
+  if (!place) return address;
+  if (!address) return place;
+  return address.startsWith(place) ? address : `${place}${address}`;
+}
+
+function buildingPageGroups(rows) {
+  const pages = [...new Set(rows.map((row) => row.page))].sort((a, b) => a - b);
+  const starts = pages.filter((page) => rows.some((row) => row.page === page && transcriptSectionLabel(row) === "建物標示部"));
+  return starts.map((page, index) => {
+    const next = starts[index + 1] ?? Number.POSITIVE_INFINITY;
+    return rows.filter((row) => row.page >= page && row.page < next
+      && !rows.some((candidate) => candidate.page === row.page && transcriptSectionLabel(candidate) === "土地標示部"));
+  });
+}
+
+export function parseBuildingTranscriptTextItems(items, fileName = "") {
+  const rows = groupRows(items);
+  const records = buildingPageGroups(rows).map((recordRows) => {
+    const propertyStart = recordRows.findIndex((row) => transcriptSectionLabel(row) === "建物標示部");
+    const ownershipStart = recordRows.findIndex((row) => transcriptSectionLabel(row) === "建物所有權部");
+    const propertyRows = recordRows.slice(Math.max(0, propertyStart + 1), ownershipStart < 0 ? recordRows.length : ownershipStart);
+    const ownerships = ownershipStart < 0 ? [] : sectionChunks(recordRows.slice(ownershipStart), "ownership").map(parseOwnership);
+    const location = explicitBuildingLocation(recordRows.slice(0, ownershipStart < 0 ? recordRows.length : ownershipStart));
+    const doorplate = buildingFieldValue(propertyRows, "建物門牌");
+    const warnings = [];
+    let shareNumerator = null; let shareDenominator = null;
+    if (ownerships.length !== 1) warnings.push(ownerships.length ? "建物所有權部有多筆所有權紀錄，房屋持分請人工確認。" : "缺少建物所有權部，房屋持分請人工確認。");
+    else if (ownerships[0].shareNumerator === null || ownerships[0].shareDenominator === null || Number(ownerships[0].shareDenominator) === 0) warnings.push("無法確認建物所有權部權利範圍，房屋持分請人工確認。");
+    else {
+      shareNumerator = ownerships[0].shareNumerator;
+      shareDenominator = ownerships[0].shareDenominator;
+    }
+    if (!doorplate) warnings.push("建物標示部缺少明確的建物門牌，房屋座落請人工確認。");
+    return {
+      buildingNumber: buildingNumberFromRows(recordRows),
+      buildingLocation: location,
+      doorplate,
+      address: combineBuildingAddress(location, doorplate),
+      ownerships,
+      ownerNames: [...new Set(ownerships.map((ownership) => ownership.ownerName).filter(Boolean))],
+      shareNumerator,
+      shareDenominator,
+      shareNeedsReview: warnings.some((warning) => warning.includes("持分")),
+      warnings,
+      pages: [...new Set(recordRows.map((row) => row.page))]
+    };
+  }).filter((record) => record.buildingNumber || record.doorplate || record.ownerships.length);
+  return {
+    records,
+    meta: {
+      sourceFile: fileName,
+      pageCount: new Set(items.map((item) => item.page)).size,
+      warnings: records.flatMap((record) => record.warnings)
+    }
+  };
+}
+
+export async function parseBuildingTranscriptPdfToHouses(file) {
+  const items = await extractPdfTextItems(file);
+  if (!items.length) throw new Error("此建物謄本 PDF 沒有可讀取的文字內容，目前請手動新增房屋。");
+  const result = parseBuildingTranscriptTextItems(items, file.name);
+  if (!result.records.length) throw new Error("已讀取 PDF 文字，但無法辨識建物標示部，請確認或手動新增房屋。");
+  return {
+    houses: result.records.map((record) => ({
+      buildingNumber: record.buildingNumber,
+      address: record.address,
+      assessedValue: null,
+      shareNumerator: record.shareNumerator,
+      shareDenominator: record.shareDenominator,
+      ownerNames: record.ownerNames,
+      shareNeedsReview: record.shareNeedsReview,
+      parseWarnings: [...record.warnings],
+      sourceType: "building-transcript"
+    })),
+    meta: result.meta,
+    rawRecords: result.records
+  };
 }

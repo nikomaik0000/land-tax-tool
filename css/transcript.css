@@ -17,13 +17,15 @@
 .cpi-upload-zone .upload-title { margin-bottom: 7px; }
 .cpi-restore-button { margin-top: 12px; }
 .validation-message { margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--ui-border-strong); color: var(--ui-text); font-size: 12px; line-height: 1.7; }
-.transcript-summary { grid-template-columns: minmax(220px, 1fr); max-width: 320px; margin-left: auto; }
-.transcript-summary > div { border-right: 0; }
+.transcript-summary { grid-template-columns: repeat(3, minmax(180px, 1fr)); max-width: 760px; margin-left: auto; }
+.transcript-summary > div:last-child { border-right: 0; }
 .land-table col.col-sequence { width: 64px; }
 .land-table td.sequence-cell { text-align: center; }
 .land-table td.sequence-cell output { white-space: nowrap; }
 
 @media (max-width: 720px) {
   .cpi-upload-block .btn { width: 100%; }
-  .transcript-summary { max-width: none; }
+  .transcript-summary { grid-template-columns: 1fr; max-width: none; }
+  .transcript-summary > div { border-right: 0; border-bottom: 1px solid var(--ui-border); }
+  .transcript-summary > div:last-child { border-bottom: 0; }
 }

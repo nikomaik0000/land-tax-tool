@@ -1,19 +1,20 @@
-import { calculateGiftTax, calculateTotalLandCurrentValue, calculateTransferTaxTotals, synchronizeLandCurrentValues } from "./calculations.js";
+import { calculateCaseCurrentValue, calculateGiftTax, calculateHouseCurrentValue, calculateTotalDeedTax, calculateTotalHouseCurrentValue, calculateTotalLandCurrentValue, calculateTransferTaxTotals, synchronizeLandCurrentValues } from "./calculations.js";
 import { loadCpiWorkbook, lookupPriceIndex, normalizeRocMonth } from "./cpi-lookup.js";
 import { CPI_SOURCE, loadDefaultCpiSource } from "./cpi-source.js";
 import { formatArea, formatLandNumber, formatMoney, formatSequence, parseFormattedNumber } from "./formatters.js";
 import { calculateLandValueIncrementTaxes } from "./land-value-increment-tax.js";
-import { parseTranscriptPdfToLands } from "./transcript-parser.js";
+import { parseBuildingTranscriptPdfToHouses, parseTranscriptPdfToLands } from "./transcript-parser.js";
 import { renderA4Report } from "./a4-report-renderer.js";
 import { exportExcel } from "./excel-export.js";
 import { createDefaultReportConfiguration, createReportSettings } from "./report-settings.js";
 import { clearSessionState, loadSessionState, saveSessionState } from "./session-state.js";
-import { ensureOwner, migrateRelationshipState } from "./relationships.js";
+import { createHouse, ensureOwner, houseLabel, migrateRelationshipState } from "./relationships.js";
 import { loadTaipeiZoningManifest, lookupZoningRecords } from "./zoning-source.js";
 import { applyLandZoningResults, getFinalTransferTaxes, setManualLandZoning } from "./land-zoning.js";
 import { normalizeTranscriptZoningRecord } from "./transcript-zoning.js";
 import { setupCaseFileActions } from "./case-file.js";
 import { loadPrintTextSize, savePrintTextSize } from "./print-text-size.js";
+import { HOUSE_TAX_RATE_OPTIONS, estimateHouseValue } from "./house-tax-reverse.js";
 
 const now = new Date();
 const defaultCalculationDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -21,7 +22,7 @@ const defaultCalculationDate = `${now.getFullYear()}-${String(now.getMonth() + 1
 const TRANSCRIPT_STORAGE_KEY = "landTool.transcriptState";
 const TRANSCRIPT_PRINT_TEXT_SIZE_KEY = "landTool.transcriptPrintTextSize";
 const transcriptDefaults = {
-  file: null, lands: [], parseMeta: {}, tryLandTax: false,
+  file: null, buildingFile: null, buildingStatus: "idle", buildingMessage: "", buildingParseMeta: {}, lands: [], parseMeta: {}, tryLandTax: false,
   cpiFile: null, cpiData: null, cpiStatus: "idle", cpiMessage: "", cpiSource: { status: "idle", type: null, sourceName: "", loadedAt: null }, calculationDate: defaultCalculationDate, status: "idle", error: "",
   caseName: "土地增值稅試算", owner: "", owners: [], houses: [], house: { address: "", assessedValue: 0, shareNumerator: 1, shareDenominator: 1, currentValue: 0, deedTax: 0 },
   totalLandCurrentValue: 0, caseCurrentValue: 0, ...createDefaultReportConfiguration()
@@ -32,6 +33,7 @@ export const transcriptState = {
   ...transcriptDefaults,
   ...restoredTranscript,
   file: null,
+  buildingFile: null,
   cpiFile: null,
   cpiData: restoredTranscript.cpiData ?? null,
   cpiStatus: restoredTranscript.cpiStatus ?? "idle",
@@ -49,11 +51,14 @@ transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEX
 const elements = {
   uploadZone: document.querySelector("#transcriptUploadZone"), fileInput: document.querySelector("#transcriptPdfFile"),
   fileList: document.querySelector("#transcriptFileList"), reparse: document.querySelector("#reparseTranscript"),
+  buildingUploadZone: document.querySelector("#buildingTranscriptUploadZone"), buildingFileInput: document.querySelector("#buildingTranscriptPdfFile"),
+  buildingFileList: document.querySelector("#buildingTranscriptFileList"), reparseBuilding: document.querySelector("#reparseBuildingTranscript"),
+  addHouse: document.querySelector("#addTranscriptHouse"), houseList: document.querySelector("#transcriptHouseList"), houseCount: document.querySelector("#transcriptHouseCount"),
   status: document.querySelector("#transcriptStatus"), enableTax: document.querySelector("#enableTranscriptTax"), enableZoning: document.querySelector("#enableTranscriptZoning"),
   cpiBlock: document.querySelector("#cpiUploadBlock"), cpiZone: document.querySelector("#cpiUploadZone"),
   cpiInput: document.querySelector("#cpiWorkbookFile"), cpiFileList: document.querySelector("#cpiFileList"), cpiSourceStatus: document.querySelector("#cpiSourceStatus"), cpiSourceLink: document.querySelector("#cpiSourceLink"), cpiAlternatives: document.querySelector("#cpiAlternativeSources"), restoreDefaultCpi: document.querySelector("#restoreDefaultCpi"), calculationDate: document.querySelector("#transcriptCalculationDate"), tableWrap: document.querySelector("#transcriptTableWrap"),
   tableEmpty: document.querySelector("#transcriptTableEmpty"), rows: document.querySelector("#transcriptLandRows"),
-  validation: document.querySelector("#transcriptValidation"), total: document.querySelector("#transcriptTotalCurrentValue"),
+  validation: document.querySelector("#transcriptValidation"), total: document.querySelector("#transcriptTotalCurrentValue"), houseTotal: document.querySelector("#transcriptHouseCurrentValue"), caseTotal: document.querySelector("#transcriptCaseCurrentValue"),
   settingsSection: document.querySelector("#transcriptReportSettingsSection"), settings: document.querySelector("#transcriptReportSettings"),
   previewSection: document.querySelector("#transcriptPreviewSection"), downloadExcel: document.querySelector("#transcriptDownloadExcel"), printReport: document.querySelector("#transcriptPrintReport"),
   reportWarning: document.querySelector("#transcriptReportWarning"), reportPreview: document.querySelector("#transcriptReportPreview"), a4Viewport: document.querySelector("#transcriptA4Viewport"), a4Sheet: document.querySelector("#transcriptA4Sheet"), dynamicPrintPage: document.querySelector("#transcriptDynamicPrintPage"), saveCase: document.querySelector("#saveTranscriptCase"), importCase: document.querySelector("#importTranscriptCase"), clearPageState: document.querySelector("#clearTranscriptPageState")
@@ -65,13 +70,13 @@ let zoningLookupGeneration = 0;
 
 function savePageState() {
   if (clearingPageState) return;
-  const { file, cpiFile, ...snapshot } = transcriptState;
+  const { file, buildingFile, cpiFile, ...snapshot } = transcriptState;
   if (transcriptState.cpiData) snapshot.cpiData = { ...transcriptState.cpiData, values: [...transcriptState.cpiData.values], monthColumns: [...transcriptState.cpiData.monthColumns] };
   saveSessionState(TRANSCRIPT_STORAGE_KEY, snapshot);
 }
 
 export function serializeTranscriptCase() {
-  const { file, cpiFile, ...snapshot } = transcriptState;
+  const { file, buildingFile, cpiFile, ...snapshot } = transcriptState;
   const copy = structuredClone(snapshot);
   if (transcriptState.cpiData) copy.cpiData = { ...transcriptState.cpiData, values: [...transcriptState.cpiData.values], monthColumns: [...transcriptState.cpiData.monthColumns] };
   return copy;
@@ -80,20 +85,62 @@ export function serializeTranscriptCase() {
 export function restoreTranscriptCase(snapshot) {
   const restored = structuredClone(snapshot);
   if (restored.cpiData) restored.cpiData = { ...restored.cpiData, values: new Map(restored.cpiData.values ?? []), monthColumns: new Map(restored.cpiData.monthColumns ?? []) };
-  Object.assign(transcriptState, restored, { file: null, cpiFile: null, status: restored.lands?.length ? "ready" : "idle" });
+  Object.assign(transcriptState, restored, { file: null, buildingFile: null, cpiFile: null, status: restored.lands?.length ? "ready" : "idle", buildingStatus: restored.houses?.length ? "ready" : "idle" });
+  migrateRelationshipState(transcriptState);
   transcriptState.lands.forEach(synchronizeLandCurrentValues);
   transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEXT_SIZE_KEY, transcriptState.displayOptions?.fontSize);
   elements.enableTax.checked = transcriptState.tryLandTax;
   elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
   elements.cpiBlock.hidden = !transcriptState.tryLandTax;
   elements.calculationDate.value = transcriptState.calculationDate;
-  renderFile(); renderStatus(); renderCpiFile(); renderRows(); savePageState();
+  renderFile(); renderBuildingFile(); renderStatus(); renderCpiFile(); renderHouses(); renderRows(); savePageState();
 }
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
 
 function updateLandCurrentValue(land) {
   synchronizeLandCurrentValues(land);
+}
+
+function recalculateHouseValues() {
+  transcriptState.houses.forEach((house) => {
+    house.currentValue = calculateHouseCurrentValue(house);
+    house.deedTax = calculateTotalDeedTax([house]);
+  });
+  transcriptState.house = transcriptState.houses[0] ?? createHouse();
+}
+
+function houseWarnings(house) {
+  const warnings = [...(house.parseWarnings ?? [])];
+  if (house.shareNeedsReview && !warnings.some((warning) => warning.includes("持分"))) warnings.push("房屋持分待人工確認。");
+  const denominator = Number(house.shareDenominator);
+  const totalShare = denominator ? (Number(house.shareNumerator) / denominator) * (house.ownerIds?.length ?? 0) : 0;
+  if (totalShare > 1) warnings.push("房屋所有權人持分合計超過 1，請確認。");
+  return [...new Set(warnings)];
+}
+
+function renderHouses() {
+  recalculateHouseValues();
+  elements.houseCount.textContent = transcriptState.houses.length;
+  elements.houseList.innerHTML = transcriptState.houses.map((house, index) => {
+    house.estimatedHouseValue = estimateHouseValue(house.annualHouseTax, house.reverseTaxRate);
+    const sourceLabel = house.buildingNumber ? `（建號 ${house.buildingNumber}）` : "";
+    const shareNumerator = house.shareNumerator ?? ""; const shareDenominator = house.shareDenominator ?? "";
+    return `<details class="house-item" data-house-id="${house.id}"${index === 0 ? " open" : ""}>
+      <summary>${escapeHtml(houseLabel(house, index))}${escapeHtml(sourceLabel)}</summary><div class="house-fields">
+        <label class="field house-address-field"><span>房屋座落</span><input data-house-field="address" value="${escapeHtml(house.address ?? "")}" placeholder="例如：臺中市南屯區大墩十一街…"></label>
+        <div class="field house-assessed-field"><label><span>房屋評定現值</span><input data-house-field="assessedValue" data-format="money" inputmode="numeric" value="${formatMoney(house.assessedValue)}"></label>
+          <div class="house-tax-reverse"><strong>由房屋稅額反推房屋現值</strong><div class="house-tax-reverse-inputs">
+            <label><span>年度房屋稅額</span><input data-house-reverse="annualHouseTax" data-format="money" inputmode="numeric" value="${house.annualHouseTax === "" ? "" : formatMoney(house.annualHouseTax)}"></label>
+            <label><span>適用稅率</span><select data-house-reverse="reverseTaxRate"><option value="">請選擇</option>${HOUSE_TAX_RATE_OPTIONS.map((option) => `<option value="${option.value}"${Number(house.reverseTaxRate) === option.value ? " selected" : ""}>${option.label}</option>`).join("")}</select></label>
+          </div><div class="house-tax-reverse-result"><span>推估房屋現值</span><output data-estimated-house-value>${house.estimatedHouseValue == null ? "—" : formatMoney(house.estimatedHouseValue)}</output><button class="btn btn-secondary" data-apply-estimated-house-value type="button"${house.estimatedHouseValue == null ? " disabled" : ""}>套用</button></div>
+          <small>估算值，實際以房屋稅單課稅現值為準</small></div>
+        </div>
+        <div class="field"><span>房屋持分</span><div class="house-share-control"><input data-house-field="shareNumerator" inputmode="numeric" value="${escapeHtml(shareNumerator)}"><span>/</span><input data-house-field="shareDenominator" inputmode="numeric" value="${escapeHtml(shareDenominator)}"></div></div>
+        <fieldset class="field house-owner-field"><legend>所有權人（每人持分相同）</legend><div class="house-owner-options">${transcriptState.owners.map((owner) => `<label class="check-option"><input data-house-owner-id="${owner.id}" type="checkbox"${house.ownerIds?.includes(owner.id) ? " checked" : ""}><span>${escapeHtml(owner.name || "（未命名）")}</span></label>`).join("") || '<span class="relationship-warning">尚無可選擇的所有權人</span>'}</div></fieldset>
+        <div class="house-actions"><p class="relationship-warning" data-house-warning>${escapeHtml(houseWarnings(house).join(" "))}</p><button class="text-button" data-remove-house="${house.id}" type="button">刪除房屋</button></div>
+      </div></details>`;
+  }).join("");
 }
 
 function calculateLandTaxForLand(land) {
@@ -149,7 +196,7 @@ function renderRows() {
 }
 
 function outputReady() {
-  return transcriptState.lands.length > 0;
+  return transcriptState.lands.length > 0 || transcriptState.houses.length > 0;
 }
 
 function effectiveTranscriptOutputState() {
@@ -179,8 +226,13 @@ function renderTranscriptOutput() {
   elements.settingsSection.hidden = !ready;
   elements.previewSection.hidden = !ready;
   if (!ready) return;
+  recalculateHouseValues();
   transcriptState.totalLandCurrentValue = calculateTotalLandCurrentValue(transcriptState.lands);
-  transcriptState.caseCurrentValue = transcriptState.totalLandCurrentValue;
+  const totalHouseValue = calculateTotalHouseCurrentValue(transcriptState.houses);
+  transcriptState.caseCurrentValue = calculateCaseCurrentValue(transcriptState.lands, transcriptState.houses);
+  elements.total.textContent = formatMoney(transcriptState.totalLandCurrentValue) || "0";
+  elements.houseTotal.textContent = formatMoney(totalHouseValue) || "0";
+  elements.caseTotal.textContent = formatMoney(transcriptState.caseCurrentValue) || "0";
   const totals = calculateTransferTaxTotals(transcriptState.lands);
   if (!transcriptState.giftTax.landValueTaxDeductionOverridden) transcriptState.giftTax.landValueTaxDeduction = totals.generalTax;
   transcriptState.giftTax.result = calculateGiftTax(transcriptState);
@@ -203,6 +255,58 @@ function renderFile() {
   elements.fileList.innerHTML = `<div class="file-row"><span class="file-name">${escapeHtml(transcriptState.file.name)}</span><span class="file-status ${transcriptState.status === "error" ? "is-error" : ""}">${escapeHtml(message)}</span><button id="removeTranscriptFile" class="icon-button" type="button" aria-label="移除檔案">×</button></div>`;
   elements.reparse.disabled = transcriptState.status === "loading";
   document.querySelector("#removeTranscriptFile")?.addEventListener("click", clearTranscript);
+}
+
+function renderBuildingFile() {
+  if (!transcriptState.buildingFile) { elements.buildingFileList.innerHTML = ""; elements.reparseBuilding.disabled = true; return; }
+  const message = transcriptState.buildingStatus === "loading" ? "讀取中…" : transcriptState.buildingMessage || "已讀取";
+  elements.buildingFileList.innerHTML = `<div class="file-row"><span class="file-name">${escapeHtml(transcriptState.buildingFile.name)}</span><span class="file-status ${transcriptState.buildingStatus === "error" ? "is-error" : ""}">${escapeHtml(message)}</span><button id="removeBuildingTranscriptFile" class="icon-button" type="button" aria-label="移除建物謄本">×</button></div>`;
+  elements.reparseBuilding.disabled = transcriptState.buildingStatus === "loading";
+  document.querySelector("#removeBuildingTranscriptFile")?.addEventListener("click", clearBuildingTranscript);
+}
+
+async function processBuildingTranscript(file) {
+  if (!file || !/\.pdf$/i.test(file.name)) {
+    transcriptState.buildingStatus = "error"; transcriptState.buildingMessage = "請選擇建物謄本 PDF。"; renderBuildingFile(); return;
+  }
+  transcriptState.buildingFile = file; transcriptState.buildingStatus = "loading"; transcriptState.buildingMessage = ""; renderBuildingFile();
+  try {
+    const result = await parseBuildingTranscriptPdfToHouses(file);
+    transcriptState.houses = transcriptState.houses.filter((house) => house.sourceType !== "building-transcript");
+    for (const parsed of result.houses) {
+      const ownerIds = parsed.ownerNames.map((name) => ensureOwner(transcriptState, name)?.id).filter(Boolean);
+      transcriptState.houses.push(createHouse({
+        ...parsed,
+        assessedValue: null,
+        shareNumerator: parsed.shareNumerator,
+        shareDenominator: parsed.shareDenominator,
+        ownerId: ownerIds[0] ?? null,
+        ownerIds,
+        annualHouseTax: "",
+        reverseTaxRate: "",
+        estimatedHouseValue: null
+      }));
+    }
+    transcriptState.buildingParseMeta = result.meta;
+    transcriptState.buildingStatus = "ready";
+    transcriptState.buildingMessage = result.meta.warnings.length
+      ? `✓ 已建立 ${result.houses.length} 筆房屋；${result.meta.warnings.join(" ")}`
+      : `✓ 已建立 ${result.houses.length} 筆房屋，請確認門牌、持分及所有權人。`;
+  } catch (error) {
+    transcriptState.buildingStatus = "error";
+    transcriptState.buildingMessage = error instanceof Error ? error.message : "建物謄本 PDF 讀取失敗。";
+  }
+  renderBuildingFile(); renderHouses(); renderRows();
+}
+
+function clearBuildingTranscript() {
+  transcriptState.buildingFile = null;
+  transcriptState.buildingStatus = "idle";
+  transcriptState.buildingMessage = "";
+  transcriptState.buildingParseMeta = {};
+  transcriptState.houses = transcriptState.houses.filter((house) => house.sourceType !== "building-transcript");
+  elements.buildingFileInput.value = "";
+  renderBuildingFile(); renderHouses(); renderRows();
 }
 
 function renderStatus() {
@@ -346,7 +450,7 @@ async function processTranscript(file) {
     transcriptState.lands = []; transcriptState.parseMeta = {}; transcriptState.status = "error";
     transcriptState.error = error instanceof Error ? error.message : "謄本 PDF 讀取失敗。";
   }
-  renderFile(); renderStatus(); renderRows();
+  renderFile(); renderStatus(); renderHouses(); renderRows();
 }
 
 function clearTranscript() {
@@ -356,6 +460,8 @@ function clearTranscript() {
 
 elements.fileInput.addEventListener("change", () => processTranscript(elements.fileInput.files?.[0]));
 elements.reparse.addEventListener("click", () => processTranscript(transcriptState.file));
+elements.buildingFileInput.addEventListener("change", () => processBuildingTranscript(elements.buildingFileInput.files?.[0]));
+elements.reparseBuilding.addEventListener("click", () => processBuildingTranscript(transcriptState.buildingFile));
 elements.enableTax.addEventListener("change", () => {
   transcriptState.tryLandTax = elements.enableTax.checked;
   elements.cpiBlock.hidden = !transcriptState.tryLandTax;
@@ -380,6 +486,9 @@ elements.restoreDefaultCpi.addEventListener("click", () => loadDefaultCpiData({ 
 for (const name of ["dragenter", "dragover"]) elements.uploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.uploadZone.classList.add("is-dragging"); });
 for (const name of ["dragleave", "drop"]) elements.uploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.uploadZone.classList.remove("is-dragging"); });
 elements.uploadZone.addEventListener("drop", (event) => processTranscript(event.dataTransfer?.files?.[0]));
+for (const name of ["dragenter", "dragover"]) elements.buildingUploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.buildingUploadZone.classList.add("is-dragging"); });
+for (const name of ["dragleave", "drop"]) elements.buildingUploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.buildingUploadZone.classList.remove("is-dragging"); });
+elements.buildingUploadZone.addEventListener("drop", (event) => processBuildingTranscript(event.dataTransfer?.files?.[0]));
 for (const name of ["dragenter", "dragover"]) elements.cpiZone.addEventListener(name, (event) => { event.preventDefault(); elements.cpiZone.classList.add("is-dragging"); });
 for (const name of ["dragleave", "drop"]) elements.cpiZone.addEventListener(name, (event) => { event.preventDefault(); elements.cpiZone.classList.remove("is-dragging"); });
 elements.cpiZone.addEventListener("drop", (event) => handleCpiFile(event.dataTransfer?.files?.[0]));
@@ -432,6 +541,59 @@ elements.rows.addEventListener("click", (event) => {
   transcriptState.lands = transcriptState.lands.filter((land) => land.id !== button.dataset.landId); renderRows();
 });
 
+elements.addHouse.addEventListener("click", () => {
+  const ownerId = transcriptState.owners[0]?.id ?? null;
+  transcriptState.houses.push(createHouse({ ownerId, ownerIds: ownerId ? [ownerId] : [] }));
+  renderHouses(); renderRows();
+});
+
+elements.houseList.addEventListener("input", (event) => {
+  const container = event.target.closest("[data-house-id]");
+  const house = transcriptState.houses.find((item) => item.id === container?.dataset.houseId);
+  if (!house) return;
+  if (event.target.dataset.houseReverse) {
+    const field = event.target.dataset.houseReverse;
+    house[field] = field === "annualHouseTax" ? (event.target.value.trim() ? parseFormattedNumber(event.target.value) : "") : event.target.value;
+    house.estimatedHouseValue = estimateHouseValue(house.annualHouseTax, house.reverseTaxRate);
+    container.querySelector("[data-estimated-house-value]").textContent = house.estimatedHouseValue == null ? "—" : formatMoney(house.estimatedHouseValue);
+    container.querySelector("[data-apply-estimated-house-value]").disabled = house.estimatedHouseValue == null;
+    savePageState(); return;
+  }
+  if (event.target.dataset.houseOwnerId) {
+    house.ownerIds = [...container.querySelectorAll("[data-house-owner-id]:checked")].map((input) => input.dataset.houseOwnerId);
+    house.ownerId = house.ownerIds[0] ?? null;
+  } else if (event.target.dataset.houseField) {
+    const field = event.target.dataset.houseField;
+    house[field] = ["assessedValue", "shareNumerator", "shareDenominator"].includes(field)
+      ? (event.target.value.trim() ? parseFormattedNumber(event.target.value) : null)
+      : event.target.value;
+    if (["shareNumerator", "shareDenominator"].includes(field) && house.shareNumerator !== null && house.shareDenominator !== null && Number(house.shareDenominator) !== 0) {
+      house.shareNeedsReview = false;
+      house.parseWarnings = (house.parseWarnings ?? []).filter((warning) => !warning.includes("持分"));
+    }
+  }
+  recalculateHouseValues();
+  const warning = container.querySelector("[data-house-warning]"); if (warning) warning.textContent = houseWarnings(house).join(" ");
+  renderTranscriptOutput(); savePageState();
+});
+
+elements.houseList.addEventListener("focusout", (event) => {
+  if (event.target.dataset.format === "money") event.target.value = event.target.value.trim() ? formatMoney(parseFormattedNumber(event.target.value)) : "";
+});
+
+elements.houseList.addEventListener("click", (event) => {
+  const container = event.target.closest("[data-house-id]");
+  const house = transcriptState.houses.find((item) => item.id === container?.dataset.houseId);
+  if (event.target.matches("[data-apply-estimated-house-value]") && house?.estimatedHouseValue != null) {
+    house.assessedValue = house.estimatedHouseValue;
+    renderHouses(); renderRows(); return;
+  }
+  const id = event.target.dataset.removeHouse; if (!id) return;
+  transcriptState.houses = transcriptState.houses.filter((item) => item.id !== id);
+  transcriptState.lands.forEach((land) => { if (land.houseId === id) land.houseId = null; });
+  renderHouses(); renderRows();
+});
+
 settingsController = createReportSettings({ container: elements.settings, state: transcriptState, fontSizeLabel: "列印文字大小", onChange: () => {
   savePrintTextSize(TRANSCRIPT_PRINT_TEXT_SIZE_KEY, transcriptState.displayOptions.fontSize);
   elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
@@ -441,7 +603,7 @@ settingsController = createReportSettings({ container: elements.settings, state:
 } });
 setupCaseFileActions({
   pageType: "transcript", label: "謄本整理", saveButton: elements.saveCase, importButton: elements.importCase,
-  serialize: serializeTranscriptCase, restore: restoreTranscriptCase, hasData: () => transcriptState.lands.length > 0,
+  serialize: serializeTranscriptCase, restore: restoreTranscriptCase, hasData: () => transcriptState.lands.length > 0 || transcriptState.houses.length > 0,
   caseName: () => transcriptState.caseName
 });
 elements.clearPageState.addEventListener("click", () => {
@@ -467,7 +629,9 @@ elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
 elements.cpiBlock.hidden = !transcriptState.tryLandTax;
 elements.calculationDate.value = transcriptState.calculationDate;
 renderFile();
+renderBuildingFile();
 renderStatus();
 renderCpiFile();
+renderHouses();
 renderRows();
 if (transcriptState.tryLandTax && !transcriptState.cpiData) void loadDefaultCpiData();
