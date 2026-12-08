@@ -3,12 +3,12 @@ import { loadCpiWorkbook, lookupPriceIndex, normalizeRocMonth } from "./cpi-look
 import { CPI_SOURCE, loadDefaultCpiSource } from "./cpi-source.js";
 import { formatArea, formatLandNumber, formatMoney, formatSequence, parseFormattedNumber } from "./formatters.js";
 import { calculateLandValueIncrementTaxes } from "./land-value-increment-tax.js";
-import { parseBuildingTranscriptPdfToHouses, parseTranscriptPdfToLands } from "./transcript-parser.js";
+import { parseUnifiedTranscriptPdf } from "./transcript-parser.js";
 import { renderA4Report } from "./a4-report-renderer.js";
 import { exportExcel } from "./excel-export.js";
 import { createDefaultReportConfiguration, createReportSettings } from "./report-settings.js";
 import { clearSessionState, loadSessionState, saveSessionState } from "./session-state.js";
-import { createHouse, ensureOwner, houseLabel, migrateRelationshipState } from "./relationships.js";
+import { createHouse, ensureOwner, houseLabel, mergeTranscriptImportedHouses, migrateRelationshipState } from "./relationships.js";
 import { loadTaipeiZoningManifest, lookupZoningRecords } from "./zoning-source.js";
 import { applyLandZoningResults, getFinalTransferTaxes, setManualLandZoning } from "./land-zoning.js";
 import { normalizeTranscriptZoningRecord } from "./transcript-zoning.js";
@@ -22,7 +22,7 @@ const defaultCalculationDate = `${now.getFullYear()}-${String(now.getMonth() + 1
 const TRANSCRIPT_STORAGE_KEY = "landTool.transcriptState";
 const TRANSCRIPT_PRINT_TEXT_SIZE_KEY = "landTool.transcriptPrintTextSize";
 const transcriptDefaults = {
-  file: null, buildingFile: null, buildingStatus: "idle", buildingMessage: "", buildingParseMeta: {}, lands: [], parseMeta: {}, tryLandTax: false,
+  file: null, importStatus: "idle", importMessage: "", landImportMessage: "", buildingParseMeta: {}, lands: [], parseMeta: {}, tryLandTax: false,
   cpiFile: null, cpiData: null, cpiStatus: "idle", cpiMessage: "", cpiSource: { status: "idle", type: null, sourceName: "", loadedAt: null }, calculationDate: defaultCalculationDate, status: "idle", error: "",
   caseName: "土地增值稅試算", owner: "", owners: [], houses: [], house: { address: "", assessedValue: 0, shareNumerator: 1, shareDenominator: 1, currentValue: 0, deedTax: 0 },
   totalLandCurrentValue: 0, caseCurrentValue: 0, ...createDefaultReportConfiguration()
@@ -33,7 +33,6 @@ export const transcriptState = {
   ...transcriptDefaults,
   ...restoredTranscript,
   file: null,
-  buildingFile: null,
   cpiFile: null,
   cpiData: restoredTranscript.cpiData ?? null,
   cpiStatus: restoredTranscript.cpiStatus ?? "idle",
@@ -51,8 +50,6 @@ transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEX
 const elements = {
   uploadZone: document.querySelector("#transcriptUploadZone"), fileInput: document.querySelector("#transcriptPdfFile"),
   fileList: document.querySelector("#transcriptFileList"), reparse: document.querySelector("#reparseTranscript"),
-  buildingUploadZone: document.querySelector("#buildingTranscriptUploadZone"), buildingFileInput: document.querySelector("#buildingTranscriptPdfFile"),
-  buildingFileList: document.querySelector("#buildingTranscriptFileList"), reparseBuilding: document.querySelector("#reparseBuildingTranscript"),
   addHouse: document.querySelector("#addTranscriptHouse"), houseList: document.querySelector("#transcriptHouseList"), houseCount: document.querySelector("#transcriptHouseCount"),
   status: document.querySelector("#transcriptStatus"), enableTax: document.querySelector("#enableTranscriptTax"), enableZoning: document.querySelector("#enableTranscriptZoning"),
   cpiBlock: document.querySelector("#cpiUploadBlock"), cpiZone: document.querySelector("#cpiUploadZone"),
@@ -70,13 +67,13 @@ let zoningLookupGeneration = 0;
 
 function savePageState() {
   if (clearingPageState) return;
-  const { file, buildingFile, cpiFile, ...snapshot } = transcriptState;
+  const { file, cpiFile, ...snapshot } = transcriptState;
   if (transcriptState.cpiData) snapshot.cpiData = { ...transcriptState.cpiData, values: [...transcriptState.cpiData.values], monthColumns: [...transcriptState.cpiData.monthColumns] };
   saveSessionState(TRANSCRIPT_STORAGE_KEY, snapshot);
 }
 
 export function serializeTranscriptCase() {
-  const { file, buildingFile, cpiFile, ...snapshot } = transcriptState;
+  const { file, cpiFile, ...snapshot } = transcriptState;
   const copy = structuredClone(snapshot);
   if (transcriptState.cpiData) copy.cpiData = { ...transcriptState.cpiData, values: [...transcriptState.cpiData.values], monthColumns: [...transcriptState.cpiData.monthColumns] };
   return copy;
@@ -85,7 +82,7 @@ export function serializeTranscriptCase() {
 export function restoreTranscriptCase(snapshot) {
   const restored = structuredClone(snapshot);
   if (restored.cpiData) restored.cpiData = { ...restored.cpiData, values: new Map(restored.cpiData.values ?? []), monthColumns: new Map(restored.cpiData.monthColumns ?? []) };
-  Object.assign(transcriptState, restored, { file: null, buildingFile: null, cpiFile: null, status: restored.lands?.length ? "ready" : "idle", buildingStatus: restored.houses?.length ? "ready" : "idle" });
+  Object.assign(transcriptState, restored, { file: null, cpiFile: null, status: restored.lands?.length ? "ready" : "idle" });
   migrateRelationshipState(transcriptState);
   transcriptState.lands.forEach(synchronizeLandCurrentValues);
   transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEXT_SIZE_KEY, transcriptState.displayOptions?.fontSize);
@@ -93,7 +90,7 @@ export function restoreTranscriptCase(snapshot) {
   elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
   elements.cpiBlock.hidden = !transcriptState.tryLandTax;
   elements.calculationDate.value = transcriptState.calculationDate;
-  renderFile(); renderBuildingFile(); renderStatus(); renderCpiFile(); renderHouses(); renderRows(); savePageState();
+  renderFile(); renderStatus(); renderCpiFile(); renderHouses(); renderRows(); savePageState();
 }
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
@@ -251,66 +248,38 @@ function renderTranscriptOutput() {
 
 function renderFile() {
   if (!transcriptState.file) { elements.fileList.innerHTML = ""; elements.reparse.disabled = true; return; }
-  const message = transcriptState.status === "loading" ? "讀取中…" : transcriptState.status === "error" ? transcriptState.error : "已讀取";
-  elements.fileList.innerHTML = `<div class="file-row"><span class="file-name">${escapeHtml(transcriptState.file.name)}</span><span class="file-status ${transcriptState.status === "error" ? "is-error" : ""}">${escapeHtml(message)}</span><button id="removeTranscriptFile" class="icon-button" type="button" aria-label="移除檔案">×</button></div>`;
-  elements.reparse.disabled = transcriptState.status === "loading";
+  const message = transcriptState.importStatus === "loading" ? "讀取中…" : transcriptState.importMessage || "已讀取";
+  elements.fileList.innerHTML = `<div class="file-row"><span class="file-name">${escapeHtml(transcriptState.file.name)}</span><span class="file-status ${transcriptState.importStatus === "error" ? "is-error" : ""}">${escapeHtml(message)}</span><button id="removeTranscriptFile" class="icon-button" type="button" aria-label="移除檔案">×</button></div>`;
+  elements.reparse.disabled = transcriptState.importStatus === "loading";
   document.querySelector("#removeTranscriptFile")?.addEventListener("click", clearTranscript);
 }
 
-function renderBuildingFile() {
-  if (!transcriptState.buildingFile) { elements.buildingFileList.innerHTML = ""; elements.reparseBuilding.disabled = true; return; }
-  const message = transcriptState.buildingStatus === "loading" ? "讀取中…" : transcriptState.buildingMessage || "已讀取";
-  elements.buildingFileList.innerHTML = `<div class="file-row"><span class="file-name">${escapeHtml(transcriptState.buildingFile.name)}</span><span class="file-status ${transcriptState.buildingStatus === "error" ? "is-error" : ""}">${escapeHtml(message)}</span><button id="removeBuildingTranscriptFile" class="icon-button" type="button" aria-label="移除建物謄本">×</button></div>`;
-  elements.reparseBuilding.disabled = transcriptState.buildingStatus === "loading";
-  document.querySelector("#removeBuildingTranscriptFile")?.addEventListener("click", clearBuildingTranscript);
+function prepareImportedHouses(parsedHouses) {
+  return parsedHouses.map((parsed) => {
+    const ownerIds = parsed.ownerNames.map((name) => ensureOwner(transcriptState, name)?.id).filter(Boolean);
+    return createHouse({
+      ...parsed,
+      assessedValue: null,
+      shareNumerator: parsed.shareNumerator,
+      shareDenominator: parsed.shareDenominator,
+      ownerId: ownerIds[0] ?? null,
+      ownerIds,
+      annualHouseTax: "",
+      reverseTaxRate: "",
+      estimatedHouseValue: null
+    });
+  });
 }
 
-async function processBuildingTranscript(file) {
-  if (!file || !/\.pdf$/i.test(file.name)) {
-    transcriptState.buildingStatus = "error"; transcriptState.buildingMessage = "請選擇建物謄本 PDF。"; renderBuildingFile(); return;
-  }
-  transcriptState.buildingFile = file; transcriptState.buildingStatus = "loading"; transcriptState.buildingMessage = ""; renderBuildingFile();
-  try {
-    const result = await parseBuildingTranscriptPdfToHouses(file);
-    transcriptState.houses = transcriptState.houses.filter((house) => house.sourceType !== "building-transcript");
-    for (const parsed of result.houses) {
-      const ownerIds = parsed.ownerNames.map((name) => ensureOwner(transcriptState, name)?.id).filter(Boolean);
-      transcriptState.houses.push(createHouse({
-        ...parsed,
-        assessedValue: null,
-        shareNumerator: parsed.shareNumerator,
-        shareDenominator: parsed.shareDenominator,
-        ownerId: ownerIds[0] ?? null,
-        ownerIds,
-        annualHouseTax: "",
-        reverseTaxRate: "",
-        estimatedHouseValue: null
-      }));
-    }
-    transcriptState.buildingParseMeta = result.meta;
-    transcriptState.buildingStatus = "ready";
-    transcriptState.buildingMessage = result.meta.warnings.length
-      ? `✓ 已建立 ${result.houses.length} 筆房屋；${result.meta.warnings.join(" ")}`
-      : `✓ 已建立 ${result.houses.length} 筆房屋，請確認門牌、持分及所有權人。`;
-  } catch (error) {
-    transcriptState.buildingStatus = "error";
-    transcriptState.buildingMessage = error instanceof Error ? error.message : "建物謄本 PDF 讀取失敗。";
-  }
-  renderBuildingFile(); renderHouses(); renderRows();
-}
-
-function clearBuildingTranscript() {
-  transcriptState.buildingFile = null;
-  transcriptState.buildingStatus = "idle";
-  transcriptState.buildingMessage = "";
-  transcriptState.buildingParseMeta = {};
-  transcriptState.houses = transcriptState.houses.filter((house) => house.sourceType !== "building-transcript");
-  elements.buildingFileInput.value = "";
-  renderBuildingFile(); renderHouses(); renderRows();
+function applyImportedHouses(parsedHouses) {
+  const merged = mergeTranscriptImportedHouses(transcriptState.houses, prepareImportedHouses(parsedHouses));
+  transcriptState.houses = merged.houses;
+  return merged;
 }
 
 function renderStatus() {
   elements.status.classList.toggle("is-ready", transcriptState.status === "ready");
+  if (transcriptState.landImportMessage) { elements.status.textContent = transcriptState.landImportMessage; return; }
   if (transcriptState.status === "loading") elements.status.textContent = "正在讀取謄本必要資料…";
   else if (transcriptState.status === "error") elements.status.textContent = transcriptState.error;
   else if (transcriptState.status === "ready") elements.status.textContent = transcriptState.parseMeta?.pageCount
@@ -438,30 +407,50 @@ async function loadDefaultCpiData({ force = false } = {}) {
 }
 
 async function processTranscript(file) {
-  if (!file || !/\.pdf$/i.test(file.name)) { transcriptState.status = "error"; transcriptState.error = "請選擇 PDF 檔案。"; renderStatus(); return; }
-  transcriptState.file = file; transcriptState.status = "loading"; transcriptState.error = ""; renderFile(); renderStatus();
+  if (!file || !/\.pdf$/i.test(file.name)) { transcriptState.importStatus = "error"; transcriptState.importMessage = "請選擇 PDF 檔案。"; renderFile(); return; }
+  transcriptState.file = file; transcriptState.importStatus = "loading"; transcriptState.importMessage = ""; transcriptState.landImportMessage = "正在辨識土地與建物謄本…"; renderFile(); renderStatus();
   try {
-    const result = await parseTranscriptPdfToLands(file);
-    transcriptState.lands = result.lands.map((land) => { const owner = ensureOwner(transcriptState, land.owner); land.ownerId = owner?.id ?? null; land.houseId = null; land.zoning = String(land.zoning ?? ""); land.zonings = Array.isArray(land.zonings) ? land.zonings : []; land.zoningManual = false; updateLandCurrentValue(land); return land; });
-    transcriptState.parseMeta = result.meta; transcriptState.status = "ready";
-    if (transcriptState.cpiData) applyCpiLookup();
-    if (transcriptState.displayOptions.showLandZoning) void lookupTranscriptZoning();
+    const result = await parseUnifiedTranscriptPdf(file);
+    const messages = [];
+    if (result.land.status === "ready") {
+      transcriptState.lands = result.land.lands.map((land) => { const owner = ensureOwner(transcriptState, land.owner); land.ownerId = owner?.id ?? null; land.houseId = null; land.zoning = String(land.zoning ?? ""); land.zonings = Array.isArray(land.zonings) ? land.zonings : []; land.zoningManual = false; updateLandCurrentValue(land); return land; });
+      transcriptState.parseMeta = result.land.meta; transcriptState.status = "ready";
+      transcriptState.landImportMessage = `✓ 土地：已辨識 ${transcriptState.lands.length} 筆。`;
+      messages.push(`土地 ${transcriptState.lands.length} 筆`);
+      if (transcriptState.cpiData) applyCpiLookup();
+      if (transcriptState.displayOptions.showLandZoning) void lookupTranscriptZoning();
+    } else {
+      const reason = result.land.status === "error" ? `解析失敗：${result.land.error}` : "未偵測到土地謄本";
+      transcriptState.landImportMessage = `土地：${reason}；既有 ${transcriptState.lands.length} 筆土地已保留。`;
+      messages.push(`土地${result.land.status === "error" ? "解析失敗" : "無資料"}`);
+    }
+    if (result.building.status === "ready") {
+      const merged = applyImportedHouses(result.building.houses);
+      transcriptState.buildingParseMeta = result.building.meta;
+      const preserved = merged.preserved ? `，保留 ${merged.preserved} 筆既有人工內容` : "";
+      messages.push(`建物 ${result.building.houses.length} 筆${preserved}`);
+    } else {
+      messages.push(result.building.status === "error"
+        ? `建物解析失敗：${result.building.error}；既有 ${transcriptState.houses.length} 筆房屋已保留`
+        : `建物無資料；既有 ${transcriptState.houses.length} 筆房屋已保留`);
+    }
+    transcriptState.importStatus = result.land.status === "error" && result.building.status === "error" ? "error" : "ready";
+    transcriptState.importMessage = messages.join("；");
   } catch (error) {
-    transcriptState.lands = []; transcriptState.parseMeta = {}; transcriptState.status = "error";
-    transcriptState.error = error instanceof Error ? error.message : "謄本 PDF 讀取失敗。";
+    transcriptState.importStatus = "error";
+    transcriptState.importMessage = error instanceof Error ? error.message : "謄本 PDF 讀取失敗。";
+    transcriptState.landImportMessage = `土地與建物解析失敗；既有 ${transcriptState.lands.length} 筆土地及 ${transcriptState.houses.length} 筆房屋已保留。`;
   }
   renderFile(); renderStatus(); renderHouses(); renderRows();
 }
 
 function clearTranscript() {
-  transcriptState.file = null; transcriptState.lands = []; transcriptState.parseMeta = {}; transcriptState.status = "idle"; transcriptState.error = "";
+  transcriptState.file = null; transcriptState.importStatus = "idle"; transcriptState.importMessage = ""; transcriptState.landImportMessage = ""; transcriptState.lands = []; transcriptState.parseMeta = {}; transcriptState.status = "idle"; transcriptState.error = "";
   elements.fileInput.value = ""; renderFile(); renderStatus(); renderRows();
 }
 
 elements.fileInput.addEventListener("change", () => processTranscript(elements.fileInput.files?.[0]));
 elements.reparse.addEventListener("click", () => processTranscript(transcriptState.file));
-elements.buildingFileInput.addEventListener("change", () => processBuildingTranscript(elements.buildingFileInput.files?.[0]));
-elements.reparseBuilding.addEventListener("click", () => processBuildingTranscript(transcriptState.buildingFile));
 elements.enableTax.addEventListener("change", () => {
   transcriptState.tryLandTax = elements.enableTax.checked;
   elements.cpiBlock.hidden = !transcriptState.tryLandTax;
@@ -486,9 +475,6 @@ elements.restoreDefaultCpi.addEventListener("click", () => loadDefaultCpiData({ 
 for (const name of ["dragenter", "dragover"]) elements.uploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.uploadZone.classList.add("is-dragging"); });
 for (const name of ["dragleave", "drop"]) elements.uploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.uploadZone.classList.remove("is-dragging"); });
 elements.uploadZone.addEventListener("drop", (event) => processTranscript(event.dataTransfer?.files?.[0]));
-for (const name of ["dragenter", "dragover"]) elements.buildingUploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.buildingUploadZone.classList.add("is-dragging"); });
-for (const name of ["dragleave", "drop"]) elements.buildingUploadZone.addEventListener(name, (event) => { event.preventDefault(); elements.buildingUploadZone.classList.remove("is-dragging"); });
-elements.buildingUploadZone.addEventListener("drop", (event) => processBuildingTranscript(event.dataTransfer?.files?.[0]));
 for (const name of ["dragenter", "dragover"]) elements.cpiZone.addEventListener(name, (event) => { event.preventDefault(); elements.cpiZone.classList.add("is-dragging"); });
 for (const name of ["dragleave", "drop"]) elements.cpiZone.addEventListener(name, (event) => { event.preventDefault(); elements.cpiZone.classList.remove("is-dragging"); });
 elements.cpiZone.addEventListener("drop", (event) => handleCpiFile(event.dataTransfer?.files?.[0]));
@@ -629,7 +615,6 @@ elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
 elements.cpiBlock.hidden = !transcriptState.tryLandTax;
 elements.calculationDate.value = transcriptState.calculationDate;
 renderFile();
-renderBuildingFile();
 renderStatus();
 renderCpiFile();
 renderHouses();

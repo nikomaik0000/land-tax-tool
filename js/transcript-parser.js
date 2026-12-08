@@ -609,23 +609,59 @@ export function parseBuildingTranscriptTextItems(items, fileName = "") {
   };
 }
 
+export function buildingTranscriptResultToHouses(result) {
+  return (result?.records ?? []).map((record) => ({
+    buildingNumber: record.buildingNumber,
+    address: record.address,
+    assessedValue: null,
+    shareNumerator: record.shareNumerator,
+    shareDenominator: record.shareDenominator,
+    ownerNames: record.ownerNames,
+    shareNeedsReview: record.shareNeedsReview,
+    parseWarnings: [...record.warnings],
+    sourceType: "building-transcript"
+  }));
+}
+
+export function parseUnifiedTranscriptTextItems(items, fileName = "", parsers = {}) {
+  const parseLand = parsers.land ?? parseTranscriptTextItems;
+  const parseBuilding = parsers.building ?? parseBuildingTranscriptTextItems;
+  let landResult; let buildingResult; let landError = null; let buildingError = null;
+  try { landResult = parseLand(items, fileName); }
+  catch (error) { landError = error; }
+  try { buildingResult = parseBuilding(items, fileName); }
+  catch (error) { buildingError = error; }
+  return {
+    land: {
+      status: landError ? "error" : landResult.records.length ? "ready" : "empty",
+      error: landError instanceof Error ? landError.message : landError ? String(landError) : "",
+      lands: landError ? [] : transcriptResultToLands(landResult),
+      meta: landResult?.meta ?? {},
+      rawRecords: landResult?.records ?? []
+    },
+    building: {
+      status: buildingError ? "error" : buildingResult.records.length ? "ready" : "empty",
+      error: buildingError instanceof Error ? buildingError.message : buildingError ? String(buildingError) : "",
+      houses: buildingError ? [] : buildingTranscriptResultToHouses(buildingResult),
+      meta: buildingResult?.meta ?? {},
+      rawRecords: buildingResult?.records ?? []
+    }
+  };
+}
+
+export async function parseUnifiedTranscriptPdf(file, extractItems = extractPdfTextItems) {
+  const items = await extractItems(file);
+  if (!items.length) throw new Error("此謄本 PDF 沒有可讀取的文字內容，目前請手動輸入資料。");
+  return parseUnifiedTranscriptTextItems(items, file.name);
+}
+
 export async function parseBuildingTranscriptPdfToHouses(file) {
   const items = await extractPdfTextItems(file);
   if (!items.length) throw new Error("此建物謄本 PDF 沒有可讀取的文字內容，目前請手動新增房屋。");
   const result = parseBuildingTranscriptTextItems(items, file.name);
   if (!result.records.length) throw new Error("已讀取 PDF 文字，但無法辨識建物標示部，請確認或手動新增房屋。");
   return {
-    houses: result.records.map((record) => ({
-      buildingNumber: record.buildingNumber,
-      address: record.address,
-      assessedValue: null,
-      shareNumerator: record.shareNumerator,
-      shareDenominator: record.shareDenominator,
-      ownerNames: record.ownerNames,
-      shareNeedsReview: record.shareNeedsReview,
-      parseWarnings: [...record.warnings],
-      sourceType: "building-transcript"
-    })),
+    houses: buildingTranscriptResultToHouses(result),
     meta: result.meta,
     rawRecords: result.records
   };

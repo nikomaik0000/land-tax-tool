@@ -8,7 +8,7 @@
   <link rel="apple-touch-icon" href="./icon/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="css/style.css?v=20261022-1">
-  <link rel="stylesheet" href="css/transcript.css?v=20261208-1">
+  <link rel="stylesheet" href="css/transcript.css?v=20261208-3">
   <link rel="stylesheet" href="css/print.css?v=20261112-3">
 </head>
 <body>
@@ -29,11 +29,11 @@
 
     <section class="section" aria-labelledby="transcript-upload-title">
       <div class="section-heading">
-        <h2 id="transcript-upload-title">土地謄本 PDF</h2>
-        <p>上傳一份具文字層的土地謄本；資料只在此瀏覽器內處理。</p>
+        <h2 id="transcript-upload-title">謄本 PDF</h2>
+        <p>上傳一份具文字層的土地、建物或合併謄本；系統會自動分別辨識，資料只在此瀏覽器內處理。</p>
       </div>
       <div id="transcriptUploadZone" class="upload-zone" tabindex="0">
-        <p class="upload-title">選擇土地謄本 PDF</p>
+        <p class="upload-title">選擇謄本 PDF</p>
         <p>可按下按鈕選擇，亦可將檔案拖曳至此</p>
         <label class="btn btn-primary file-picker" for="transcriptPdfFile">選擇檔案</label>
         <input id="transcriptPdfFile" class="visually-hidden" type="file" accept="application/pdf,.pdf">
@@ -43,23 +43,6 @@
         <button id="reparseTranscript" class="btn btn-secondary" type="button" disabled>重新解析 PDF</button>
         <button id="saveTranscriptCase" class="btn btn-secondary" type="button">儲存案件</button>
         <button id="importTranscriptCase" class="btn btn-secondary" type="button">導入案件</button>
-      </div>
-    </section>
-
-    <section class="section" aria-labelledby="building-transcript-upload-title">
-      <div class="section-heading">
-        <h2 id="building-transcript-upload-title">建物謄本 PDF</h2>
-        <p>獨立上傳一份具文字層的建物謄本；不會覆蓋已解析的土地資料。</p>
-      </div>
-      <div id="buildingTranscriptUploadZone" class="upload-zone" tabindex="0">
-        <p class="upload-title">選擇建物謄本 PDF</p>
-        <p>可按下按鈕選擇，亦可將檔案拖曳至此</p>
-        <label class="btn btn-primary file-picker" for="buildingTranscriptPdfFile">選擇檔案</label>
-        <input id="buildingTranscriptPdfFile" class="visually-hidden" type="file" accept="application/pdf,.pdf">
-      </div>
-      <div id="buildingTranscriptFileList" class="file-list" aria-live="polite"></div>
-      <div class="actions">
-        <button id="reparseBuildingTranscript" class="btn btn-secondary" type="button" disabled>重新解析建物 PDF</button>
       </div>
     </section>
 
@@ -161,6 +144,6 @@
     </section>
   </main>
   <style id="transcriptDynamicPrintPage">@page { size: A4 landscape; margin: 10mm; }</style>
-  <script src="js/transcript-app.js?v=20261208-1" type="module"></script>
+  <script src="js/transcript-app.js?v=20261208-3" type="module"></script>
 </body>
 </html>

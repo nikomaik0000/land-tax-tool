@@ -76,3 +76,36 @@ export function houseLabel(house, index) {
   const address = cleanName(house?.address);
   return `房屋 ${index + 1}${address ? `：${address}` : ""}`;
 }
+
+function transcriptHouseKey(house) {
+  const buildingNumber = cleanName(house?.buildingNumber).replace(/\s+/g, "");
+  if (buildingNumber) return `building:${buildingNumber}`;
+  const address = cleanName(house?.address).replace(/\s+/g, "");
+  return address ? `address:${address}` : "";
+}
+
+export function mergeTranscriptImportedHouses(existingHouses, importedHouses) {
+  const existing = Array.isArray(existingHouses) ? existingHouses : [];
+  const imported = Array.isArray(importedHouses) ? importedHouses : [];
+  const byKey = new Map();
+  for (const house of existing) {
+    if (house?.sourceType !== "building-transcript") continue;
+    const key = transcriptHouseKey(house);
+    if (key && !byKey.has(key)) byKey.set(key, house);
+  }
+  const added = []; const preserved = []; const seen = new Set();
+  for (const house of imported) {
+    const key = transcriptHouseKey(house);
+    const current = key ? byKey.get(key) : null;
+    if (current) {
+      preserved.push(current);
+      seen.add(current);
+    } else {
+      added.push(house);
+      seen.add(house);
+    }
+  }
+  const retained = existing.filter((house) => house?.sourceType === "building-transcript" && !seen.has(house));
+  const manual = existing.filter((house) => house?.sourceType !== "building-transcript");
+  return { houses: [...manual, ...preserved, ...added, ...retained], added: added.length, preserved: preserved.length, retained: retained.length };
+}
