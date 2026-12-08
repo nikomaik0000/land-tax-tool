@@ -188,6 +188,40 @@ function extractDateAndAmount(text) {
   return { date: match?.[1] ?? "", value: parseNumericValue(match?.[2]) };
 }
 
+const OWNERSHIP_FIELD_LABEL = /^(?:登記日期|登記原因|原因發生日期|所有權人|統一編號|出生日期|住址|權利範圍|權狀字號|當期申報地價|前次移轉現值或原規定地價|歷次取得權利範圍|其他登記事項)：/;
+
+function ownershipFieldText(chunk, startIndex) {
+  const rows = [chunk[startIndex]?.normalizedText ?? ""];
+  for (let index = startIndex + 1; index < chunk.length; index += 1) {
+    const text = chunk[index].normalizedText;
+    if (OWNERSHIP_FIELD_LABEL.test(text) || /^[（(](?:一般註記事項[）)]|\d+[）)]登記次序)/.test(text)) break;
+    rows.push(text);
+  }
+  return rows.join("");
+}
+
+function parsePreviousTransfers(chunk) {
+  const transfers = [];
+  for (let index = 0; index < chunk.length; index += 1) {
+    const text = chunk[index].normalizedText;
+    if (/^前次移轉現值或原規定地價：/.test(text)) {
+      const parsed = extractDateAndAmount(ownershipFieldText(chunk, index));
+      transfers.push({ date: parsed.date, previousValue: parsed.value, shareType: "", shareNumerator: null, shareDenominator: null });
+      continue;
+    }
+    if (/^歷次取得權利範圍：/.test(text)) {
+      const raw = cleanValue(valueAfter(ownershipFieldText(chunk, index), "歷次取得權利範圍"));
+      const target = [...transfers].reverse().find((transfer) => transfer.shareNumerator === null && transfer.shareDenominator === null);
+      if (!target) continue;
+      target.shareType = raw.includes("公同共有") ? "公同共有" : "";
+      const share = parseShareText(raw.replace("公同共有", ""));
+      target.shareNumerator = share.numerator;
+      target.shareDenominator = share.denominator;
+    }
+  }
+  return transfers;
+}
+
 function isOwnerCandidate(value) {
   const text = cleanOwnerValue(value);
   const normalized = normalizeRowText(text);
@@ -252,6 +286,7 @@ function parseOwnership(chunk) {
     historicalShareType: "",
     historicalShareNumerator: null,
     historicalShareDenominator: null,
+    previousTransfers: [],
     notes: ""
   };
   const notes = [];
@@ -277,19 +312,9 @@ function parseOwnership(chunk) {
       ownership.shareDenominator = share.denominator;
     } else if (/^權狀字號：/.test(text)) ownership.certificateNumber = valueAfter(row.text, "權狀字號");
     else if (/^當期申報地價：/.test(text)) {
-      const parsed = extractDateAndAmount(text);
+      const parsed = extractDateAndAmount(ownershipFieldText(chunk, index));
       ownership.declaredLandValueDate = parsed.date;
       ownership.declaredLandValue = parsed.value;
-    } else if (/^前次移轉現值或原規定地價：/.test(text)) {
-      const parsed = extractDateAndAmount(`${text}${chunk[index + 1]?.normalizedText ?? ""}`);
-      ownership.previousTransferDate = parsed.date;
-      ownership.previousTransferValue = parsed.value;
-    } else if (/^歷次取得權利範圍：/.test(text)) {
-      const raw = cleanValue(valueAfter(text, "歷次取得權利範圍"));
-      ownership.historicalShareType = raw.includes("公同共有") ? "公同共有" : "";
-      const share = parseShareText(raw.replace("公同共有", ""));
-      ownership.historicalShareNumerator = share.numerator;
-      ownership.historicalShareDenominator = share.denominator;
     } else if (/^其他登記事項：/.test(text)) {
       const note = valueAfter(row.text, "其他登記事項");
       if (note) notes.push(note);
@@ -297,6 +322,13 @@ function parseOwnership(chunk) {
   }
   const ownerLookup = findOwnerInChunk(chunk);
   if (!ownership.ownerName) ownership.ownerName = ownerLookup.value;
+  ownership.previousTransfers = parsePreviousTransfers(chunk);
+  const firstTransfer = ownership.previousTransfers[0];
+  ownership.previousTransferDate = firstTransfer?.date ?? "";
+  ownership.previousTransferValue = firstTransfer?.previousValue ?? null;
+  ownership.historicalShareType = firstTransfer?.shareType ?? "";
+  ownership.historicalShareNumerator = firstTransfer?.shareNumerator ?? null;
+  ownership.historicalShareDenominator = firstTransfer?.shareDenominator ?? null;
   Object.defineProperty(ownership, "_ownerDebug", { value: ownerLookup, enumerable: false });
   ownership.notes = notes.join("\n");
   return ownership;
@@ -423,45 +455,56 @@ function normalizedRocMonth(value) {
   const text = String(value ?? "").normalize("NFKC").replace(/^民國/, "").trim();
   const match = text.match(/(\d{2,3})(?:年|[.\/-])(\d{1,2})月?/);
   if (!match) return text;
-  return `${Number(match[1])}年${Number(match[2])}月`;
+  return `${String(Number(match[1])).padStart(3, "0")}年${String(Number(match[2])).padStart(2, "0")}月`;
 }
 
 export function transcriptResultToLands(result) {
-  return (result?.records ?? []).flatMap((record) => record.ownerships.map((ownership) => ({
-    id: globalThis.crypto?.randomUUID?.() ?? `transcript-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-    sourceFileId: null,
-    rawSequence: ownership.registrationOrder || ownership.sequence,
-    district: record.property.district,
-    section: record.property.section,
-    subsection: record.property.subsection,
-    landNumber: record.property.rawLandNumber || record.property.landNumber,
-    rawLandNumber: record.property.rawLandNumber || record.property.landNumber,
-    area: record.property.area,
-    owner: ownership.ownerName,
-    announcedValue: record.property.announcedLandValue,
-    shareNumerator: ownership.shareNumerator,
-    shareDenominator: ownership.shareDenominator,
-    previousTransfers: [{
-      date: normalizedRocMonth(ownership.previousTransferDate),
-      previousValue: ownership.declaredLandValue,
-      priceIndex: null,
-      selfUseTax: null,
-      generalTax: null,
-      assessedTaxReductionRate: 0,
-      creditableLandTax: 0
-    }],
-    currentValue: null,
-    sourceMeta: {
-      transcriptPages: record.meta.pages,
-      ownershipSequence: ownership.sequence,
-      registrationOrder: ownership.registrationOrder,
-      registrationDate: ownership.registrationDate,
-      registrationReason: ownership.registrationReason,
-      declaredLandValueDate: ownership.declaredLandValueDate,
-      rawPreviousTransferValue: ownership.previousTransferValue,
-      shareType: ownership.shareType
-    }
-  })));
+  return (result?.records ?? []).flatMap((record) => record.ownerships.map((ownership) => {
+    const parsedTransfers = ownership.previousTransfers?.length ? ownership.previousTransfers : [{
+      date: ownership.previousTransferDate,
+      previousValue: ownership.previousTransferValue,
+      shareNumerator: ownership.historicalShareNumerator,
+      shareDenominator: ownership.historicalShareDenominator
+    }];
+    return {
+      id: globalThis.crypto?.randomUUID?.() ?? `transcript-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      sourceFileId: null,
+      rawSequence: ownership.registrationOrder || ownership.sequence,
+      district: record.property.district,
+      section: record.property.section,
+      subsection: record.property.subsection,
+      landNumber: record.property.rawLandNumber || record.property.landNumber,
+      rawLandNumber: record.property.rawLandNumber || record.property.landNumber,
+      area: record.property.area,
+      owner: ownership.ownerName,
+      announcedValue: record.property.announcedLandValue,
+      shareNumerator: ownership.shareNumerator,
+      shareDenominator: ownership.shareDenominator,
+      previousTransfers: parsedTransfers.map((transfer) => ({
+        date: normalizedRocMonth(transfer.date),
+        previousValue: transfer.previousValue,
+        shareNumerator: transfer.shareNumerator,
+        shareDenominator: transfer.shareDenominator,
+        priceIndex: null,
+        selfUseTax: null,
+        generalTax: null,
+        assessedTaxReductionRate: 0,
+        creditableLandTax: 0
+      })),
+      currentValue: null,
+      sourceMeta: {
+        transcriptPages: record.meta.pages,
+        ownershipSequence: ownership.sequence,
+        registrationOrder: ownership.registrationOrder,
+        registrationDate: ownership.registrationDate,
+        registrationReason: ownership.registrationReason,
+        declaredLandValueDate: ownership.declaredLandValueDate,
+        declaredLandValue: ownership.declaredLandValue,
+        rawPreviousTransferValue: ownership.previousTransferValue,
+        shareType: ownership.shareType
+      }
+    };
+  }));
 }
 
 export async function parseTranscriptPdfToLands(file) {

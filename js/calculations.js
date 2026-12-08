@@ -43,6 +43,44 @@ export function calculateTransferCurrentValue(land, transfer) {
   return denominator ? Math.round(area * announcedValue * numerator / denominator) : 0;
 }
 
+function finiteCurrentValueInput(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function explicitShare(numerator, denominator) {
+  const n = finiteCurrentValueInput(numerator); const d = finiteCurrentValueInput(denominator);
+  return n !== null && d !== null && d !== 0 ? { numerator: n, denominator: d } : null;
+}
+
+export function synchronizeLandCurrentValues(land) {
+  if (!land || finiteCurrentValueInput(land.area) === null || finiteCurrentValueInput(land.announcedValue) === null) {
+    for (const transfer of land?.previousTransfers ?? []) transfer.currentValue = null;
+    if (land) land.currentValue = null;
+    return null;
+  }
+
+  const transfers = Array.isArray(land.previousTransfers) ? land.previousTransfers : [];
+  if (!transfers.length) {
+    land.currentValue = explicitShare(land.shareNumerator, land.shareDenominator)
+      ? calculateTransferCurrentValue(land, null)
+      : null;
+    return land.currentValue;
+  }
+
+  const requireTransferShare = transfers.length > 1;
+  for (const transfer of transfers) {
+    const share = explicitShare(transfer.shareNumerator, transfer.shareDenominator)
+      ?? (!requireTransferShare ? explicitShare(land.shareNumerator, land.shareDenominator) : null);
+    transfer.currentValue = share ? calculateTransferCurrentValue(land, { ...transfer, ...share }) : null;
+  }
+  land.currentValue = transfers.every((transfer) => transfer.currentValue !== null)
+    ? transfers.reduce((sum, transfer) => sum + transfer.currentValue, 0)
+    : null;
+  return land.currentValue;
+}
+
 export function calculateLandCurrentValue(land) {
   const transfers = (land?.previousTransfers ?? []).filter((transfer) => validShare(transfer?.shareNumerator, transfer?.shareDenominator));
   if (transfers.length) return transfers.reduce((sum, transfer) => sum + calculateTransferCurrentValue(land, transfer), 0);

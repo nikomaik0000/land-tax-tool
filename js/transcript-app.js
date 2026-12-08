@@ -1,4 +1,4 @@
-import { calculateGiftTax, calculateLandCurrentValue, calculateTotalLandCurrentValue, calculateTransferTaxTotals } from "./calculations.js";
+import { calculateGiftTax, calculateTotalLandCurrentValue, calculateTransferTaxTotals, synchronizeLandCurrentValues } from "./calculations.js";
 import { loadCpiWorkbook, lookupPriceIndex, normalizeRocMonth } from "./cpi-lookup.js";
 import { CPI_SOURCE, loadDefaultCpiSource } from "./cpi-source.js";
 import { formatArea, formatLandNumber, formatMoney, formatSequence, parseFormattedNumber } from "./formatters.js";
@@ -43,6 +43,7 @@ export const transcriptState = {
   giftTax: { ...transcriptDefaults.giftTax, ...(restoredTranscript.giftTax ?? {}) }
 };
 migrateRelationshipState(transcriptState);
+transcriptState.lands.forEach(synchronizeLandCurrentValues);
 transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEXT_SIZE_KEY, transcriptState.displayOptions.fontSize);
 
 const elements = {
@@ -80,6 +81,7 @@ export function restoreTranscriptCase(snapshot) {
   const restored = structuredClone(snapshot);
   if (restored.cpiData) restored.cpiData = { ...restored.cpiData, values: new Map(restored.cpiData.values ?? []), monthColumns: new Map(restored.cpiData.monthColumns ?? []) };
   Object.assign(transcriptState, restored, { file: null, cpiFile: null, status: restored.lands?.length ? "ready" : "idle" });
+  transcriptState.lands.forEach(synchronizeLandCurrentValues);
   transcriptState.displayOptions.fontSize = loadPrintTextSize(TRANSCRIPT_PRINT_TEXT_SIZE_KEY, transcriptState.displayOptions?.fontSize);
   elements.enableTax.checked = transcriptState.tryLandTax;
   elements.enableZoning.checked = transcriptState.displayOptions.showLandZoning;
@@ -89,14 +91,9 @@ export function restoreTranscriptCase(snapshot) {
 }
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[character]);
-const hasValue = (value) => value !== null && value !== undefined && value !== "";
-const hasFiniteValue = (value) => hasValue(value) && Number.isFinite(Number(value));
 
 function updateLandCurrentValue(land) {
-  const hasTransferShare = land.previousTransfers?.some((transfer) => hasFiniteValue(transfer.shareNumerator) && hasFiniteValue(transfer.shareDenominator) && Number(transfer.shareDenominator) !== 0);
-  const complete = hasFiniteValue(land.area) && hasFiniteValue(land.announcedValue)
-    && (hasTransferShare || (hasFiniteValue(land.shareNumerator) && hasFiniteValue(land.shareDenominator) && Number(land.shareDenominator) !== 0));
-  land.currentValue = complete ? calculateLandCurrentValue(land) : null;
+  synchronizeLandCurrentValues(land);
 }
 
 function calculateLandTaxForLand(land) {
