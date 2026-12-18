@@ -1,5 +1,5 @@
-import { parseLandTaxPdfDetailed } from "./pdf-parser.js?v=20260903-5";
-import { renderA4Report } from "./a4-report-renderer.js?v=20260903-4";
+import { parseLandTaxPdfDetailed } from "./pdf-parser.js?v=20261218-1";
+import { renderA4Report } from "./a4-report-renderer.js?v=20261218-2";
 
 const load = async (path) => {
   const response = await fetch(path); const blob = await response.blob();

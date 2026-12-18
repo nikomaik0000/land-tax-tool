@@ -24,13 +24,25 @@ function landPrintNote(state, land) {
   return { zoning, exempt };
 }
 
-export function formatShareForPrint(numerator, denominator, sharePrintLayout = "single-line") {
+export function formatShareForPrint(numerator, denominator, sharePrintLayout = "single-line", prefix = "") {
   const first = Number(numerator) || 0; const second = Number(denominator) || 0;
-  const singleLineText = `${first} / ${second}`;
+  const singleLineText = `${prefix}${first} / ${second}`;
   const compactClass = singleLineText.length > 11 ? " report-share-long" : "";
   return sharePrintLayout === "two-line"
-    ? `<span class="report-share report-share-two-line"><span>${first} /</span><span>${second}</span></span>`
+    ? `<span class="report-share report-share-two-line"><span>${prefix}${first} /</span><span>${second}</span></span>`
     : `<span class="report-share report-share-single-line${compactClass}">${singleLineText}</span>`;
+}
+
+function equalHouseSharePrefix(state, house) {
+  const ownerIds = [...new Set((Array.isArray(house?.ownerIds) ? house.ownerIds : []).filter(Boolean))];
+  const owners = Array.isArray(state?.owners) ? state.owners : [];
+  const numerator = Number(house?.shareNumerator); const denominator = Number(house?.shareDenominator);
+  const hasConfirmedOwners = ownerIds.length >= 2 && ownerIds.every((id) => owners.some((owner) => owner.id === id));
+  const hasConfirmedShare = house?.shareNeedsReview !== true
+    && Number.isFinite(numerator) && numerator > 0
+    && Number.isFinite(denominator) && denominator > 0
+    && numerator * ownerIds.length <= denominator;
+  return hasConfirmedOwners && hasConfirmedShare ? "各 " : "";
 }
 
 export function getReportRowCount(lands, showLandZoning = false, zoningPrintLayout = "row") {
@@ -127,7 +139,7 @@ function houseRow(state, house) {
   const trailing = columns.length - currentIndex - 1;
   return `<tr class="report-house-row">
     <td colspan="${shareIndex}" class="report-house-address">房屋座落：${escapeHtml(house.address || "—")}</td>
-    <td class="report-house-share">${formatShareForPrint(house.shareNumerator, house.shareDenominator, state.displayOptions.sharePrintLayout)}</td>
+    <td class="report-house-share">${formatShareForPrint(house.shareNumerator, house.shareDenominator, state.displayOptions.sharePrintLayout, equalHouseSharePrefix(state, house))}</td>
     <td class="report-money report-current-value">${hasEffectiveHouseData([house]) ? formatMoney(house.currentValue) : "—"}</td>
     ${trailing ? `<td colspan="${trailing}"></td>` : ""}
   </tr>`;

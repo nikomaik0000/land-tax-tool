@@ -1,10 +1,10 @@
 import { createEmptyLand, createId, LAND_TAX_STORAGE_KEY, state } from "./state.js";
 import { clearSessionState, saveSessionState } from "./session-state.js";
-import { parseLandTaxPdfDetailed } from "./pdf-parser.js?v=20260903-5";
+import { parseLandTaxPdfDetailed } from "./pdf-parser.js?v=20261218-1";
 import { renderFiles, renderLandTable } from "./report-renderer.js?v=20260903-4";
 import { formatArea, formatLandNumber, formatMoney, parseFormattedNumber } from "./formatters.js?v=20260819-25";
 import { calculateCaseCurrentValue, calculateGiftTax, calculateHouseCurrentValue, calculateHouseOwnerDeedTax, calculateLandCurrentValue, calculateTransferCurrentValue, calculateTotalDeedTax, calculateTotalHouseCurrentValue, calculateTotalLandCurrentValue, calculateTransferTaxTotals } from "./calculations.js?v=20260903-2";
-import { renderA4Report } from "./a4-report-renderer.js?v=20261204-1";
+import { renderA4Report } from "./a4-report-renderer.js?v=20261218-2";
 import { exportExcel } from "./excel-export.js?v=20261005-1";
 import { createReportSettings } from "./report-settings.js?v=20261111-2";
 import { createHouse, ensureOwner, hasEffectiveHouseData, houseLabel, ownerName } from "./relationships.js";
@@ -287,6 +287,7 @@ async function parseEntry(entry) {
     for (const parsed of lands) {
       const parsedOwner = ensureOwner(state, parsed.owner || state.owner);
       const land = createEmptyLand({ ...parsed, owner: parsedOwner?.name || "", ownerId: parsedOwner?.id || state.owners[0]?.id || null, sourceFileId: entry.id });
+      land.previousTransfers = calculateLandValueIncrementTaxes(land, new Date().toLocaleDateString("en-CA"));
       land.currentValue = calculateLandCurrentValue(land);
       state.lands.push(land);
     }

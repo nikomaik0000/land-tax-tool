@@ -13,6 +13,7 @@ export const FIELD_ALIASES = Object.freeze({
   priceIndex: ["物價指數", "消費者物價指數"],
   previousValue: ["原規定地價或前次移轉現值", "前次移轉現值", "原規定地價"],
   share: ["持分", "權利範圍", "試算移轉權利範圍", "歷次權利範圍"],
+  appreciationAmount: ["土地漲價總數額"],
   selfUseTax: ["自用稅額", "自用增值稅", "自用住宅用地稅額", "自用住宅用地應納稅額"],
   generalTax: ["一般/工業用地稅額", "一般／工業用地稅額", "一般用地稅額", "一般增值稅", "一般土地應納稅額"]
 });
@@ -127,6 +128,7 @@ export function findNearestValue(labelItem, items, options = {}) {
 
 export function detectPdfTemplate(items) {
   const text = normalizeText(items.map((item) => item.text).join(""));
+  if (text.includes("Step3取得土地增值稅試算結果") && text.includes("持分合計")) return "new-taipei-step3";
   if (text.includes("新北不動產愛連網") || (text.includes("土地漲價總數額") && text.includes("一般/工業用地稅額"))) return "new-taipei";
   if (text.includes("臺北地政雲") || text.includes("台北地政雲") || (text.includes("臺北市") && text.includes("歷次取得權利範圍"))) return "taipei";
   const count = Object.values(FIELD_ALIASES).filter((aliases) => aliases.some((alias) => text.includes(normalizeText(alias)))).length;
@@ -240,6 +242,27 @@ function numericAtHeaderColumn(row, header, field, items) {
   return parseNumericValue(row.items.filter(isNumericCandidate).sort((a, b) => Math.abs(a.x - label.x) - Math.abs(b.x - label.x))[0]?.text);
 }
 
+function labeledColumns(header, fields) {
+  return fields.map((field) => {
+    const label = aliasFragments(header.items, FIELD_ALIASES[field] ?? [])[0];
+    return label ? { field, label } : null;
+  }).filter(Boolean).sort((a, b) => a.label.x - b.label.x);
+}
+
+function textAtLabeledColumn(row, columns, field) {
+  const index = columns.findIndex((column) => column.field === field);
+  if (index < 0) return "";
+  const current = columns[index].label.x;
+  const minimum = index ? (columns[index - 1].label.x + current) / 2 : Number.NEGATIVE_INFINITY;
+  const maximum = index < columns.length - 1 ? (current + columns[index + 1].label.x) / 2 : Number.POSITIVE_INFINITY;
+  return row.items.filter((item) => item.x >= minimum && item.x < maximum).sort((a, b) => a.x - b.x).map((item) => item.text).join("");
+}
+
+function firstDataRowBelow(rows, header, maxDistance = 90) {
+  return rows.filter((row) => row.page === header.page && row.y < header.y && header.y - row.y <= maxDistance)
+    .sort((a, b) => b.y - a.y)[0] ?? null;
+}
+
 const roundedOrNull = (value) => value === null || value === undefined ? null : Math.round(value);
 
 function valueItemsAfterLabel(row, labelText) {
@@ -298,19 +321,20 @@ function parseNewTaipeiTransfers(rows, land) {
   const transferHeader = rows.find((row) => normalizeText(row.text).includes("前次移轉年月") && normalizeText(row.text).includes("物價指數"));
   const transferEnd = rows.find((row) => normalizeText(row.text).startsWith("持分合計"));
   if (!transferHeader || !transferEnd) return [];
+  const columns = labeledColumns(transferHeader, ["previousTransferDate", "priceIndex", "previousValue", "share"]);
+  if (columns.length !== 4) return [];
   const transferRows = rows.filter((row) => row.page === transferHeader.page && row.y < transferHeader.y && row.y > transferEnd.y);
   const transfers = transferRows.map((row) => {
-    const byX = (minimum, maximum) => row.items.filter((item) => item.x >= minimum && item.x < maximum).map((item) => item.text).join("");
-    const parsedDate = parseRocDateText(byX(0, 150));
-    const share = parseShareText(byX(420, Number.POSITIVE_INFINITY));
+    const parsedDate = parseRocDateText(textAtLabeledColumn(row, columns, "previousTransferDate"));
+    const share = parseShareText(textAtLabeledColumn(row, columns, "share"));
     if (!parsedDate.valid || share.needsConfirmation) return null;
     const transfer = {
       date: parsedDate.date, rawDate: parsedDate.rawDate,
-      previousValue: parseNumericValue(byX(280, 420)),
+      previousValue: parseNumericValue(textAtLabeledColumn(row, columns, "previousValue")),
       shareNumerator: share.numerator, shareDenominator: share.denominator,
-      priceIndex: parseNumericValue(byX(150, 280)),
+      priceIndex: parseNumericValue(textAtLabeledColumn(row, columns, "priceIndex")),
       sourceAppreciationAmount: null, sourceSelfUseTax: null, sourceGeneralTax: null,
-      calculatedSelfUseTax: null, calculatedGeneralTax: null
+      calculatedSelfUseTax: null, calculatedGeneralTax: null, selfUseTax: null, generalTax: null
     };
     transfer.currentValue = sourceTransferCurrentValue(land, transfer);
     return transfer;
@@ -318,12 +342,13 @@ function parseNewTaipeiTransfers(rows, land) {
   const taxHeader = rows.find((row) => normalizeText(row.text).includes("土地漲價總數額") && normalizeText(row.text).includes("一般/工業用地稅額"));
   const totalRow = rows.find((row) => normalizeText(row.text).startsWith("[總計]"));
   const taxRows = taxHeader && totalRow ? rows.filter((row) => row.page === taxHeader.page && row.y < taxHeader.y && row.y > totalRow.y) : [];
+  const taxColumns = taxHeader ? labeledColumns(taxHeader, ["appreciationAmount", "generalTax", "selfUseTax"]) : [];
   taxRows.slice(0, transfers.length).forEach((row, index) => {
-    const values = row.items.filter(isNumericCandidate).sort((a, b) => a.x - b.x).map((item) => parseNumericValue(item.text));
     const transfer = transfers[index];
-    [transfer.sourceAppreciationAmount, transfer.sourceGeneralTax, transfer.sourceSelfUseTax] = values;
-    transfer.selfUseTax = roundedOrNull(transfer.sourceSelfUseTax);
-    transfer.generalTax = roundedOrNull(transfer.sourceGeneralTax);
+    if (taxColumns.length !== 3) return;
+    transfer.sourceAppreciationAmount = parseNumericValue(textAtLabeledColumn(row, taxColumns, "appreciationAmount"));
+    transfer.sourceGeneralTax = parseNumericValue(textAtLabeledColumn(row, taxColumns, "generalTax"));
+    transfer.sourceSelfUseTax = parseNumericValue(textAtLabeledColumn(row, taxColumns, "selfUseTax"));
   });
   return transfers;
 }
@@ -333,22 +358,32 @@ function parseOwner(rows) {
   return row ? normalizeText(row.text).replace(/^所有權人/, "") : "";
 }
 
-function parseNewTaipeiDistrict(rows) {
-  const matched = rows.map((row) => normalizeText(row.text).match(/行政區([^\d\[\](),，。:：()（）]{1,8}區)/)?.[1]).find(Boolean) ?? "";
-  const district = normalizeDistrict(matched);
-  return district ? `${district}區` : "";
+function parseNewTaipeiIdentity(rows) {
+  const header = rows.find((row) => ["district", "section", "landNumber"].every((field) => aliasFragments(row.items, FIELD_ALIASES[field]).length));
+  if (!header) return null;
+  const columns = labeledColumns(header, ["district", "section", "landNumber"]);
+  const dataRow = firstDataRowBelow(rows, header);
+  if (!dataRow || columns.length !== 3) return null;
+  const rawDistrict = normalizeText(textAtLabeledColumn(dataRow, columns, "district"));
+  const rawSection = normalizeText(textAtLabeledColumn(dataRow, columns, "section"));
+  const rawLandNumber = normalizeText(textAtLabeledColumn(dataRow, columns, "landNumber")).replace(/地號$/, "");
+  const district = normalizeDistrict(rawDistrict);
+  const section = parseSectionName(rawSection.replace(/^\[\d+\]/, ""));
+  return {
+    city: "新北市", district: district ? `${district}區` : "", ...section,
+    landNumber: /^\d+(?:-\d+)?$/.test(rawLandNumber) ? rawLandNumber : "",
+    rawLandNumber: /^\d+(?:-\d+)?$/.test(rawLandNumber) ? rawLandNumber : ""
+  };
 }
 
-function parseNewTaipeiArea(rows) {
-  const header = rows.find((row) => normalizeText(row.text).includes("登記面積"));
-  if (!header) return null;
-  const labelItems = header.items.filter((item) => normalizeText(item.text).includes("登記") || normalizeText(item.text).includes("面積"));
-  const x = labelItems.length ? Math.min(...labelItems.map((item) => item.x)) : 390;
-  const candidates = rows.filter((row) => row.page === header.page && row.y < header.y && header.y - row.y < 90)
-    .filter((row) => !/進度\d+%/.test(normalizeText(row.text)))
-    .flatMap((row) => row.items.filter((item) => Math.abs(item.x - x) <= 45 && isNumericCandidate(item)).map((item) => ({ item, distance: header.y - row.y + Math.abs(item.x - x) })) )
-    .sort((a, b) => a.distance - b.distance);
-  return parseNumericValue(candidates[0]?.item.text);
+function parseNewTaipeiCurrentValues(rows) {
+  const fields = ["announcedValue", "announcedLandPrice", "area"];
+  const header = rows.find((row) => fields.every((field) => aliasFragments(row.items, FIELD_ALIASES[field]).length));
+  if (!header) return { announcedValue: null, announcedLandPrice: null, area: null };
+  const columns = labeledColumns(header, fields);
+  const dataRow = firstDataRowBelow(rows, header);
+  if (!dataRow || columns.length !== fields.length) return { announcedValue: null, announcedLandPrice: null, area: null };
+  return Object.fromEntries(fields.map((field) => [field, parseNumericValue(textAtLabeledColumn(dataRow, columns, field))]));
 }
 
 export function compareRocYearMonth(left, right) {
@@ -409,11 +444,13 @@ function parseTransfers(rows, items) {
   });
 }
 
-function missingFieldsFor(land) {
+function missingFieldsFor(land, { requirePreviousTransfer = false, requiredIdentityFields = [] } = {}) {
   const missing = [];
+  for (const field of requiredIdentityFields) if (!land[field]) missing.push(field);
   if (!land.landNumber) missing.push("landNumber"); if (land.area === null) missing.push("area"); if (land.announcedValue === null) missing.push("announcedValue");
   if (land.shareNumerator === null || land.shareDenominator === null) missing.push("share");
-  land.previousTransfers.forEach((transfer, index) => ["previousValue", "shareNumerator", "shareDenominator", "priceIndex", "selfUseTax", "generalTax"].forEach((field) => { if (transfer[field] === null) missing.push(`previousTransfers[${index}].${field}`); }));
+  if (requirePreviousTransfer && !land.previousTransfers.length) missing.push("previousTransfers");
+  land.previousTransfers.forEach((transfer, index) => ["date", "previousValue", "shareNumerator", "shareDenominator", "priceIndex"].forEach((field) => { if (transfer[field] === null || transfer[field] === "") missing.push(`previousTransfers[${index}].${field}`); }));
   return missing;
 }
 
@@ -423,17 +460,22 @@ const confidenceFor = (land, missing) => {
 };
 
 export function parseGenericLandTaxPdf(items, template = detectPdfTemplate(items)) {
-  if (template === "taipei" || template === "new-taipei") {
-    const rows = groupRows(items); const identity = parseIdentity(rows, items);
+  if (["taipei", "new-taipei", "new-taipei-step3"].includes(template)) {
+    const rows = groupRows(items);
+    const strictNewTaipei = template === "new-taipei-step3";
+    const identity = strictNewTaipei ? (parseNewTaipeiIdentity(rows) ?? { city: "新北市", district: "", section: "", subsection: "", landNumber: "", rawLandNumber: "" }) : parseIdentity(rows, items);
     if (template === "taipei") {
       identity.landNumber = normalizeTaipeiLandNumber(identity.landNumber);
       identity.rawLandNumber = identity.landNumber;
     }
-    const area = template === "new-taipei" ? parseNewTaipeiArea(rows) : parseArea(rows, items); const announcedValue = parseAnnouncedValue(rows, items); const share = parseShare(rows, items);
-    if (template === "new-taipei") { identity.city = "新北市"; identity.district = parseNewTaipeiDistrict(rows); }
-    const data = { ...identity, area, owner: parseOwner(rows), announcedValue, shareNumerator: share.numerator, shareDenominator: share.denominator, previousTransfers: [] };
+    const currentValues = strictNewTaipei ? parseNewTaipeiCurrentValues(rows) : null;
+    const area = strictNewTaipei ? currentValues.area : parseArea(rows, items);
+    const announcedValue = strictNewTaipei ? currentValues.announcedValue : parseAnnouncedValue(rows, items);
+    const share = parseShare(rows, items);
+    if (template.startsWith("new-taipei")) identity.city = "新北市";
+    const data = { ...identity, area, owner: parseOwner(rows), announcedValue, announcedLandPrice: currentValues?.announcedLandPrice ?? null, shareNumerator: share.numerator, shareDenominator: share.denominator, previousTransfers: [] };
     data.previousTransfers = template === "taipei" ? parseTaipeiTransfers(rows, data) : parseNewTaipeiTransfers(rows, data);
-    const missingFields = missingFieldsFor(data);
+    const missingFields = missingFieldsFor(data, { requirePreviousTransfer: true, requiredIdentityFields: strictNewTaipei ? ["district", "section"] : [] });
     return [{ data, meta: { template, confidence: confidenceFor(data, missingFields), missingFields, page: 1 } }];
   }
   const records = [];
